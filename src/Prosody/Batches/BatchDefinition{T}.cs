@@ -5,14 +5,10 @@ namespace Prosody.Batches;
 public sealed class BatchDefinition<T> : BatchDefinition
     where T : class, IBatch
 {
-    private readonly Func<CancellationToken, Task<T>> _make;
+    private readonly Func<Task<T>> _make;
     private readonly Native.BatchMethod[]? _methods;
 
-    internal BatchDefinition(
-        Func<CancellationToken, Task<T>> make,
-        Native.BatchMethod[]? methods,
-        BatchOptions? options
-    )
+    internal BatchDefinition(Func<Task<T>> make, Native.BatchMethod[]? methods, BatchOptions? options)
         : base(typeof(T).Name, options)
     {
         _make = make;

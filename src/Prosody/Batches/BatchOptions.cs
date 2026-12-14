@@ -33,31 +33,8 @@ public sealed record BatchOptions
             Name: name,
             Factory: factory,
             Class: methods,
-            Keys: Keys(),
             MaxWait: Durations.ToNative(MaxWait),
             MaxSize: MaxSize,
             MaxMessages: MaxMessages
         );
-
-    /// <summary>Returns the names of the options that are set, as Prosody spells them.</summary>
-    internal string[] Keys()
-    {
-        List<string> keys = new(3);
-        if (MaxWait is not null)
-        {
-            keys.Add("max_wait");
-        }
-
-        if (MaxSize is not null)
-        {
-            keys.Add("max_size");
-        }
-
-        if (MaxMessages is not null)
-        {
-            keys.Add("max_messages");
-        }
-
-        return [.. keys];
-    }
 }

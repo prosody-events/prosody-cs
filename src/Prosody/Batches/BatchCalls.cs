@@ -11,10 +11,7 @@ namespace Prosody.Batches;
 internal static class BatchCalls
 {
     /// <summary>Runs <paramref name="method"/> with a token that fires when <paramref name="cancel"/> fires.</summary>
-    internal static async Task<TResult> RunAsync<TResult>(
-        Native.CancellationSignal cancel,
-        Func<CancellationToken, Task<TResult>> method
-    )
+    internal static async Task RunAsync(Native.CancellationSignal cancel, Func<CancellationToken, Task> method)
     {
         using var cts = new CancellationTokenSource();
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -24,7 +21,7 @@ internal static class BatchCalls
 
         try
         {
-            return await RunAsync(() => method(cts.Token)).ConfigureAwait(false);
+            await RunAsync(() => method(cts.Token)).ConfigureAwait(false);
         }
         finally
         {
@@ -32,17 +29,6 @@ internal static class BatchCalls
             await monitor.ConfigureAwait(false);
         }
     }
-
-    /// <summary>Runs <paramref name="method"/> with a token that fires when <paramref name="cancel"/> fires.</summary>
-    internal static Task RunAsync(Native.CancellationSignal cancel, Func<CancellationToken, Task> method) =>
-        RunAsync(
-            cancel,
-            async token =>
-            {
-                await method(token).ConfigureAwait(false);
-                return true;
-            }
-        );
 
     /// <summary>Runs <paramref name="method"/> and classifies its failure.</summary>
     internal static async Task<TResult> RunAsync<TResult>(Func<Task<TResult>> method)
@@ -68,7 +54,7 @@ internal static class BatchCalls
         });
 
     /// <summary>Returns the native error of <paramref name="error"/>, with its category.</summary>
-    internal static Native.BatchException Classify(Exception error) =>
+    private static Native.BatchException Classify(Exception error) =>
         error is IPermanentError
             ? new Native.BatchException.Permanent(error.ToString())
             : new Native.BatchException.Transient(error.ToString());

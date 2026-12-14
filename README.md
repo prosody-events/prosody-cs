@@ -861,13 +861,11 @@ sealed class OrderRows(Database database) : IBatch, ISized
         database.UpsertAsync(Rows, cancellationToken);
 }
 
-static readonly BatchDefinition<OrderRows> Rows =
-    Batch.Define(() => new OrderRows(database), new BatchOptions { MaxSize = 500 });
+var rows = Batch.Define(() => new OrderRows(database), new BatchOptions { MaxSize = 500 });
+await client.SubscribeAsync(new OrderHandler(rows), rows);
 
-await client.SubscribeAsync(handler, Rows);
-
-// In OnMessageAsync:
-await using (var lease = await prosodyContext.BatchAsync(Rows))
+// In OrderHandler.OnMessageAsync:
+await using (var lease = await prosodyContext.BatchAsync(rows))
 {
     lease.Value.Rows.Add(message.Payload!);
 }
@@ -879,7 +877,7 @@ wait for it, so Prosody refuses both at once with a `TransientStateException`. `
 
 `BatchOptions` sets the limits: `MaxSize` (needs `ISized`), `MaxMessages`, and `MaxWait` (needs `IMerge<T>`, which
 flushes the objects of several keys together). Implement `IPreFlush`, `IPostFlush`, and `IAbort` to add those steps. Use
-`Batch.Define<T>(Func<CancellationToken, Task<T>>)` for a factory that needs I/O, such as a database transaction. A batch
+`Batch.Define<T>(Func<Task<T>>)` for a factory that needs I/O, such as a database transaction. A batch
 method that throws an `IPermanentError` fails permanently. Every other exception is transient.
 
 ### Held sends and checkpoints

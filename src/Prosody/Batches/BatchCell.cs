@@ -21,13 +21,13 @@ internal sealed class BatchCell<T> : Native.BatchObject
         BatchCalls.RunAsync(cancel, token => ((IPreFlush)Value).PreFlushAsync(token));
 
     /// <inheritdoc/>
-    public Task<ulong> Size() =>
+    public Task<uint> Size() =>
         BatchCalls.RunAsync(() =>
         {
             var count = ((ISized)Value).Count;
             return count < 0
                 ? throw new InvalidOperationException($"The size of batch {typeof(T).Name} is negative: {count}.")
-                : Task.FromResult((ulong)count);
+                : Task.FromResult((uint)count);
         });
 
     /// <inheritdoc/>

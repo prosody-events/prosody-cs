@@ -37,7 +37,6 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
     private readonly JsonTypeInfo<TPayload> _payloadTypeInfo;
     private readonly JsonSerializerOptions _jsonOptions;
     private readonly IReadOnlySet<StateDefinition> _stateDefinitions;
-    private readonly BatchDefinition[] _batches;
 
     [RequiresUnreferencedCode(
         "Reads PermanentErrorAttribute from handler methods via reflection. Use the constructor that accepts IPermanentErrorClassifier to avoid the reflection path."
@@ -91,7 +90,17 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
 
         _jsonOptions = jsonOptions;
         _stateDefinitions = stateDefinitions ?? new HashSet<StateDefinition>();
-        _batches = batches ?? [];
+        Batches = batches is null ? [] : [.. batches];
+        if (Array.Exists(Batches, batch => batch is null))
+        {
+            throw new ArgumentNullException(nameof(batches));
+        }
+
+        if (Batches.Distinct().Count() != Batches.Length)
+        {
+            throw new ArgumentException("A subscription cannot register one batch definition twice.", nameof(batches));
+        }
+
         _payloadTypeInfo = StateInterop.ResolveTypeInfo<TPayload>(jsonOptions);
         _onMessage = onMessage;
         _onExcise = onExcise;
@@ -100,6 +109,12 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
         _isExcisePermanent = error => error is IPermanentError || classifier.IsExciseErrorPermanent(error);
         _isTimerPermanent = error => error is IPermanentError || classifier.IsTimerErrorPermanent(error);
     }
+
+    /// <summary>
+    /// Gets the batch definitions of the subscription, in the order of their native handles. The bridge
+    /// owns this copy, so a later change to the caller's array cannot move an index.
+    /// </summary>
+    internal BatchDefinition[] Batches { get; }
 
     private static Func<ProsodyContext, Message<TPayload>, CancellationToken, Task<byte[]>> BindMessageHandler(
         IProsodyHandler<TPayload> handler
@@ -198,7 +213,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
         var isResponseRequested = message.IsResponseRequested();
 
         return HandleMessageAsync(
-            new ProsodyContext(context, _jsonOptions, _stateDefinitions, _batches),
+            new ProsodyContext(context, _jsonOptions, _stateDefinitions, Batches),
             topic,
             key,
             partition,
@@ -230,7 +245,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
             message.IsResponseRequested()
         );
         return EventHandlerBridge.InvokeHandlerAsync(
-            ct => _onExcise(new ProsodyContext(context, _jsonOptions, _stateDefinitions, _batches), record, ct),
+            ct => _onExcise(new ProsodyContext(context, _jsonOptions, _stateDefinitions, Batches), record, ct),
             _isExcisePermanent,
             context.OnCancel,
             carrier,
@@ -251,7 +266,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
     /// <inheritdoc/>
     public Task<NativeResult> OnTimer(Native.Context context, Native.Timer timer, Dictionary<string, string> carrier) =>
         HandleTimerAsync(
-            new ProsodyContext(context, _jsonOptions, _stateDefinitions, _batches),
+            new ProsodyContext(context, _jsonOptions, _stateDefinitions, Batches),
             new ProsodyTimer(timer),
             context.OnCancel,
             carrier

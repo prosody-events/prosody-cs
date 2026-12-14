@@ -34,7 +34,7 @@ public sealed class BatchTests
 
     [Theory]
     [MemberData(nameof(OptionSets))]
-    public void ToNativeNamesExactlyTheSetOptions(bool wait, bool size, bool messages)
+    public void ToNativeCopiesTheOptions(bool wait, bool size, bool messages)
     {
         var options = new BatchOptions
         {
@@ -46,13 +46,9 @@ public sealed class BatchTests
         var native = Batch.Define(() => new FullBatch(), options).ToNative();
 
         Assert.Multiple(
-            () => Assert.Equal(wait, native.Keys.Contains("max_wait")),
-            () => Assert.Equal(size, native.Keys.Contains("max_size")),
-            () => Assert.Equal(messages, native.Keys.Contains("max_messages")),
-            () => Assert.Equal(new[] { wait, size, messages }.Count(set => set), native.Keys.Length),
             () => Assert.Equal(options.MaxWait, native.MaxWait),
-            () => Assert.Equal(options.MaxSize, (uint?)native.MaxSize),
-            () => Assert.Equal(options.MaxMessages, (uint?)native.MaxMessages),
+            () => Assert.Equal(options.MaxSize, native.MaxSize),
+            () => Assert.Equal(options.MaxMessages, native.MaxMessages),
             () => Assert.Equal(nameof(FullBatch), native.Name)
         );
     }
@@ -68,7 +64,7 @@ public sealed class BatchTests
     {
         var full = Batch.Define(() => new FullBatch()).ToNative().Class;
         var plain = Batch.Define(() => new PlainBatch()).ToNative().Class;
-        var made = Batch.Define(_ => Task.FromResult(new FullBatch())).ToNative().Class;
+        var made = Batch.Define(() => Task.FromResult(new FullBatch())).ToNative().Class;
 
         Assert.Multiple(
             () => Assert.Equal(Enum.GetValues<Native.BatchMethod>(), full),
@@ -84,10 +80,9 @@ public sealed class BatchTests
     [Fact]
     public async Task FactoryReportsTheMethodsOfTheObjectItMade()
     {
-        var factory = new BatchFactoryBridge<PlainBatch>(_ => Task.FromResult<PlainBatch>(new SizedPlainBatch()));
+        var factory = new BatchFactoryBridge<PlainBatch>(() => Task.FromResult<PlainBatch>(new SizedPlainBatch()));
 
-        using var signal = new Native.CancellationSignal();
-        var made = await factory.Make(signal);
+        var made = await factory.Make();
 
         Assert.Multiple(
             () => Assert.Equal([Native.BatchMethod.Size], made.Methods),
@@ -113,7 +108,7 @@ public sealed class BatchTests
 
         Assert.Multiple(
             () => Assert.Equal([3], left.Items),
-            () => Assert.Equal(1ul, size),
+            () => Assert.Equal(1u, size),
             () => Assert.Equal(["merge", "pre_flush", "flush", "post_flush", "abort"], left.Calls)
         );
     }

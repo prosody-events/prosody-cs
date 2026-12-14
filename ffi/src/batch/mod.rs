@@ -12,6 +12,7 @@ mod lease;
 
 use std::any::Any;
 use std::future::Future;
+use std::iter;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,9 +29,6 @@ use crate::cancellation::CancellationSignal;
 use crate::error::FfiError;
 
 pub use lease::BatchLease;
-
-/// The option keys of a batch definition that Prosody knows.
-const OPTION_KEYS: [&str; 3] = ["max_wait", "max_size", "max_messages"];
 
 /// One batch object of the C# library.
 ///
@@ -59,7 +57,7 @@ pub trait BatchObject: Send + Sync {
     /// # Errors
     ///
     /// Returns the failure of the C# property.
-    async fn size(&self) -> Result<u64, BatchError>;
+    async fn size(&self) -> Result<u32, BatchError>;
 
     /// Adds the work of `other`, an object of the same definition.
     ///
@@ -87,12 +85,12 @@ pub trait BatchObject: Send + Sync {
 #[uniffi::export(with_foreign)]
 #[async_trait::async_trait]
 pub trait BatchFactory: Send + Sync {
-    /// Makes one object. `cancel` fires when Prosody stops the wait for it.
+    /// Makes one object. Prosody runs each make to its end.
     ///
     /// # Errors
     ///
     /// Returns the failure of the C# factory.
-    async fn make(&self, cancel: Arc<CancellationSignal>) -> Result<NativeBatch, BatchError>;
+    async fn make(&self) -> Result<NativeBatch, BatchError>;
 }
 
 /// An optional method of a batch object. Every object has `flush`.
@@ -128,31 +126,12 @@ pub struct NativeBatchDefinition {
     pub factory: Arc<dyn BatchFactory>,
     /// The optional methods of every object, when the definition knows them.
     pub class: Option<Vec<BatchMethod>>,
-    /// The names of the options that the user set.
-    pub keys: Vec<String>,
     /// The longest wait for a group flush.
     pub max_wait: Option<Duration>,
     /// The size at which an object flushes.
-    pub max_size: Option<u64>,
+    pub max_size: Option<u32>,
     /// The message count at which a run ends.
-    pub max_messages: Option<u64>,
-}
-
-/// The failure of a method of a C# batch object, with its category.
-#[derive(Debug, thiserror::Error, uniffi::Error)]
-pub enum BatchError {
-    /// A failure that a retry does not fix.
-    #[error("{message}")]
-    Permanent {
-        /// The C# exception text.
-        message: String,
-    },
-    /// A failure that a retry can fix.
-    #[error("{message}")]
-    Transient {
-        /// The C# exception text.
-        message: String,
-    },
+    pub max_messages: Option<u32>,
 }
 
 /// A C# batch object as an erased batch. It records the methods of the object
@@ -187,27 +166,19 @@ impl From<NativeBatch> for CsBatch {
 }
 
 /// Converts the host values. Prosody checks every rule of the definition.
+/// The C# options are typed, so they name no unknown option key.
 impl TryFrom<NativeBatchDefinition> for ErasedDefinition {
     type Error = FfiError;
 
     fn try_from(definition: NativeBatchDefinition) -> Result<Self, FfiError> {
-        let limit = |value: Option<u64>, option: &str| {
-            value
-                .map(usize::try_from)
-                .transpose()
-                .map_err(|error| FfiError::InvalidArgument(format!("{option}: {error}")))
-        };
-        let max_size = limit(definition.max_size, OPTION_KEYS[1])?;
-        let max_messages = limit(definition.max_messages, OPTION_KEYS[2])?;
-
         Self::new(
             &definition.name,
             Box::new(CsFactory(definition.factory)),
             definition.class.map(method_set),
-            definition.keys,
+            iter::empty::<&str>(),
             definition.max_wait,
-            max_size,
-            max_messages,
+            definition.max_size.map(|size| size as usize),
+            definition.max_messages.map(|messages| messages as usize),
         )
         .map_err(|error| FfiError::InvalidArgument(format!("batch {}: {error}", definition.name)))
     }
@@ -255,15 +226,7 @@ impl DynBatch for CsBatch {
 
     fn size(&self) -> BoxFuture<'static, Result<usize, ErasedBatchError>> {
         let object = Arc::clone(&self.object);
-        Box::pin(async move {
-            let size = object.size().await?;
-            usize::try_from(size).map_err(|error| {
-                BatchError::Transient {
-                    message: format!("the batch size does not fit in memory: {error}"),
-                }
-                .into()
-            })
-        })
+        Box::pin(async move { Ok(object.size().await? as usize) })
     }
 
     fn merge<'a>(&'a self, other: &'a dyn DynBatch) -> BoxFuture<'a, Result<(), ErasedBatchError>> {
@@ -294,9 +257,7 @@ impl DynFactory for CsFactory {
     fn make(&self) -> BoxFuture<'static, Result<Box<dyn DynBatch>, ErasedBatchError>> {
         let factory = Arc::clone(&self.0);
         Box::pin(async move {
-            let signal = Arc::new(CancellationSignal::new());
-            let _release = signal.drop_guard();
-            let made = factory.make(Arc::clone(&signal)).await?;
+            let made = factory.make().await?;
             Ok(Box::new(CsBatch::from(made)) as Box<dyn DynBatch>)
         })
     }
@@ -327,4 +288,21 @@ where
         () = cancel.on_cancel() => signal.cancel(),
     }
     Ok(call.await?)
+}
+
+/// The failure of a method of a C# batch object, with its category.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum BatchError {
+    /// A failure that a retry does not fix.
+    #[error("{message}")]
+    Permanent {
+        /// The C# exception text.
+        message: String,
+    },
+    /// A failure that a retry can fix.
+    #[error("{message}")]
+    Transient {
+        /// The C# exception text.
+        message: String,
+    },
 }
