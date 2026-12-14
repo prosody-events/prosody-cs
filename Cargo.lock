@@ -2297,6 +2297,7 @@ dependencies = [
  "color-eyre",
  "futures",
  "opentelemetry",
+ "parking_lot 0.12.5",
  "prosody",
  "rustfs-mimalloc",
  "thiserror",

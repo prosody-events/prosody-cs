@@ -1,8 +1,9 @@
 //! The lease of the attempt's batch object for one C# scope.
 
 use std::any::Any;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
+use parking_lot::Mutex;
 use prosody::batch::erased::ErasedLease;
 
 use super::{BatchObject, CsBatch};
@@ -13,7 +14,8 @@ use crate::error::FfiError;
 ///
 /// While the lease lives, a commit, the end of the attempt, and a second lease
 /// of the same definition wait for it. [`release`](Self::release) ends the
-/// lease. The lease also ends when C# disposes it.
+/// lease. The lease also ends when C# disposes it, or when its handler call
+/// ends.
 #[derive(uniffi::Object)]
 pub struct BatchLease {
     object: Arc<dyn BatchObject>,
@@ -56,11 +58,7 @@ impl BatchLease {
 
     /// Ends the lease. A repeated call does nothing.
     pub fn release(&self) {
-        let lease = self
-            .lease
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let lease = self.lease.lock().take();
         drop(lease);
     }
 }

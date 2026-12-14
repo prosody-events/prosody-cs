@@ -8,6 +8,7 @@ namespace Prosody.Batches;
 /// <remarks>
 /// While the lease lives, a commit, the end of the attempt, and a second lease of the same batch wait
 /// for it. Hold it only for the work that adds to the object, and dispose it with <c>await using</c>.
+/// Prosody ends a lease that the handler does not dispose when the handler call ends.
 /// <see cref="Value"/> throws <see cref="ObjectDisposedException"/> after the lease ends, because a commit
 /// can flush the object after the scope.
 /// </remarks>

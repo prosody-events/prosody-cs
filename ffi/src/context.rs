@@ -10,10 +10,12 @@
 //! - Propagate OpenTelemetry tracing context across service boundaries
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::mem;
+use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
 use opentelemetry::propagation::TextMapCompositePropagator;
+use parking_lot::Mutex;
 use tracing::{Instrument, info_span};
 
 use prosody::batch::erased::ErasedHandle;
@@ -65,7 +67,14 @@ pub struct Context {
     demand: DemandType,
     /// The handles of the subscription's batch definitions, in order.
     batches: Arc<[ErasedHandle]>,
+    /// The leases of this handler call. Each new lease prunes the leases
+    /// that C# freed, and the end of the call releases the rest.
+    leases: Mutex<Vec<Weak<BatchLease>>>,
 }
+
+/// Ends the leases of a handler call when the call ends. A lease that the
+/// handler does not dispose otherwise blocks the commit of its attempt.
+pub(crate) struct CallScope(Arc<Context>);
 
 #[expect(
     clippy::multiple_inherent_impl,
@@ -86,7 +95,13 @@ impl Context {
             propagator,
             demand: demand.into(),
             batches,
+            leases: Mutex::default(),
         }
+    }
+
+    /// Returns the scope of one handler call with this context.
+    pub(crate) fn call_scope(self: &Arc<Self>) -> CallScope {
+        CallScope(Arc::clone(self))
     }
 }
 
@@ -297,7 +312,12 @@ impl Context {
             let handle = self.batches.get(index as usize).ok_or_else(|| {
                 FfiError::InvalidArgument(format!("no batch definition at index {index}"))
             })?;
-            BatchLease::new(self.inner.batch(handle).await?)
+            let lease = BatchLease::new(self.inner.batch(handle).await?)?;
+
+            let mut leases = self.leases.lock();
+            leases.retain(|held| held.strong_count() > 0);
+            leases.push(Arc::downgrade(&lease));
+            Ok(lease)
         })
         .await
     }
@@ -400,5 +420,15 @@ impl Context {
             state: handle,
             propagator: Arc::clone(&self.propagator),
         }))
+    }
+}
+
+impl Drop for CallScope {
+    fn drop(&mut self) {
+        let leases = mem::take(&mut *self.0.leases.lock());
+        leases
+            .iter()
+            .filter_map(Weak::upgrade)
+            .for_each(|lease| lease.release());
     }
 }

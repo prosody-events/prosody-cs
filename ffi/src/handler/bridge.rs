@@ -123,6 +123,7 @@ impl FallibleHandler for CsHandler {
         C: EventContext<Payload = Self::Payload>,
     {
         let (span, context, message, carrier) = self.record_args(context, message, demand);
+        let _scope = context.call_scope();
         let result = self
             .handler
             .on_message(context, message, carrier)
@@ -143,6 +144,7 @@ impl FallibleHandler for CsHandler {
         C: EventContext<Payload = Self::Payload>,
     {
         let (span, context, message, carrier) = self.record_args(context, message, demand);
+        let _scope = context.call_scope();
         let result = self
             .handler
             .on_excise(context, message, carrier)
@@ -183,6 +185,7 @@ impl FallibleHandler for CsHandler {
 
         // Wrap the context and timer for C#
         let ctx = self.context(context, demand);
+        let _scope = ctx.call_scope();
         let tmr = Arc::new(Timer::new(trigger));
 
         // Call the C# handler - it returns a result with code and optional

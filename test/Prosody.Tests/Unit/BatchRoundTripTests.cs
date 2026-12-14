@@ -24,16 +24,7 @@ public sealed class BatchRoundTripTests
         var refusals = new MessageChannel<string>();
         var rows = Batch.Define(() => new Rows(flushed));
 
-        await using var client = await ProsodyClient.CreateAsync(
-            new ClientOptions
-            {
-                Mock = true,
-                BootstrapServers = [TestDefaults.BootstrapServers],
-                GroupId = TopicGenerator.GenerateGroupId(),
-                SourceSystem = "batch-round-trip",
-                SubscribedTopics = [input, output],
-            }
-        );
+        await using var client = await CreateClientAsync(input, output);
         await client.SubscribeAsync(
             new LambdaHandler<JsonElement>(
                 async (context, message, _) =>
@@ -71,6 +62,52 @@ public sealed class BatchRoundTripTests
             () => Assert.All(refused, refusal => Assert.Equal(nameof(TransientStateException), refusal))
         );
     }
+
+    [Fact]
+    public async Task UndisposedLeaseEndsWithTheHandlerCall()
+    {
+        var input = TopicGenerator.GenerateTopicName();
+        var flushed = new MessageChannel<string[]>();
+        var rows = Batch.Define(() => new Rows(flushed));
+        List<BatchLease<Rows>> undisposed = [];
+
+        await using var client = await CreateClientAsync(input);
+        await client.SubscribeAsync(
+            new LambdaHandler<JsonElement>(
+                async (context, message, _) =>
+                {
+                    // The list keeps the lease reachable, so no finalizer ends it.
+                    var lease = await context.BatchAsync(rows);
+                    lease.Value.Items.Add(message.Payload.GetString()!);
+                    undisposed.Add(lease);
+                }
+            ),
+            rows
+        );
+
+        await client.SendAsync(input, "key-1", "first", TestContext.Current.CancellationToken);
+
+        var batch = await flushed.ReceiveAsync(Deadline, TestContext.Current.CancellationToken);
+        await client.UnsubscribeAsync();
+        foreach (var lease in undisposed)
+        {
+            await lease.DisposeAsync();
+        }
+
+        Assert.Equal(["first"], batch);
+    }
+
+    private static Task<ProsodyClient> CreateClientAsync(params string[] topics) =>
+        ProsodyClient.CreateAsync(
+            new ClientOptions
+            {
+                Mock = true,
+                BootstrapServers = [TestDefaults.BootstrapServers],
+                GroupId = TopicGenerator.GenerateGroupId(),
+                SourceSystem = "batch-round-trip",
+                SubscribedTopics = topics,
+            }
+        );
 
     private static async Task<string> RefusalAsync(Func<Task> call)
     {
