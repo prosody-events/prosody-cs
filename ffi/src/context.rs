@@ -4,6 +4,8 @@
 //! handlers during event processing. It enables handlers to:
 //!
 //! - Schedule, reschedule, and cancel timers for the current message key
+//! - Hold sends and excises until the attempt succeeds, and commit them
+//! - Lease the attempt's batch objects
 //! - Check for and respond to cancellation requests
 //! - Propagate OpenTelemetry tracing context across service boundaries
 
@@ -14,12 +16,14 @@ use std::time::SystemTime;
 use opentelemetry::propagation::TextMapCompositePropagator;
 use tracing::{Instrument, info_span};
 
+use prosody::batch::erased::ErasedHandle;
 use prosody::codec::BinaryPayload;
 use prosody::consumer::DemandType as CoreDemandType;
 use prosody::consumer::event_context::BoxEventContext;
 use prosody::timers::TimerType;
 use prosody::timers::datetime::CompactDateTime;
 
+use crate::batch::BatchLease;
 use crate::error::FfiError;
 use crate::json_deque::JsonDequeStateHandle;
 use crate::map::{JsonMapStateHandle, MessageMapStateHandle};
@@ -27,6 +31,7 @@ use crate::message_deque::MessageDequeStateHandle;
 use crate::runtime::run;
 use crate::set::SetStateHandle;
 use crate::state::with_parent;
+use crate::types::EventMetadata;
 use crate::value::{JsonValueStateHandle, MessageValueStateHandle};
 
 /// The demand that one handler call serves.
@@ -58,6 +63,8 @@ pub struct Context {
     inner: BoxEventContext<BinaryPayload>,
     propagator: Arc<TextMapCompositePropagator>,
     demand: DemandType,
+    /// The handles of the subscription's batch definitions, in order.
+    batches: Arc<[ErasedHandle]>,
 }
 
 #[expect(
@@ -65,17 +72,20 @@ pub struct Context {
     reason = "UniFFI requires separate impl blocks for exported vs internal methods"
 )]
 impl Context {
-    /// Creates a context for one handler call with the demand it serves.
+    /// Creates a context for one handler call with the demand it serves and
+    /// the batch handles of its subscription.
     #[must_use]
     pub fn new(
         inner: BoxEventContext<BinaryPayload>,
         propagator: Arc<TextMapCompositePropagator>,
         demand: CoreDemandType,
+        batches: Arc<[ErasedHandle]>,
     ) -> Self {
         Self {
             inner,
             propagator,
             demand: demand.into(),
+            batches,
         }
     }
 }
@@ -216,6 +226,78 @@ impl Context {
                 .into_iter()
                 .map(Into::<SystemTime>::into)
                 .collect())
+        })
+        .await
+    }
+
+    /// Holds a record until the next commit or the end of the attempt.
+    ///
+    /// # Errors
+    ///
+    /// Returns a state error with the category that Prosody gives the failure.
+    pub fn send(
+        &self,
+        topic: &str,
+        key: &str,
+        metadata: EventMetadata,
+        payload: Vec<u8>,
+        carrier: &HashMap<String, String>,
+    ) -> Result<(), FfiError> {
+        let span = info_span!("Send", %topic, %key);
+        let span = with_parent(span, &self.propagator, carrier);
+        let payload = BinaryPayload::new(payload, metadata.event_id, metadata.event_type);
+
+        span.in_scope(|| self.inner.send(topic.into(), key, payload))?;
+        Ok(())
+    }
+
+    /// Holds an excise record until the next commit or the end of the attempt.
+    ///
+    /// # Errors
+    ///
+    /// Returns a state error with the category that Prosody gives the failure.
+    pub fn excise(
+        &self,
+        topic: &str,
+        key: &str,
+        carrier: &HashMap<String, String>,
+    ) -> Result<(), FfiError> {
+        let span = info_span!("Excise", %topic, %key);
+        let span = with_parent(span, &self.propagator, carrier);
+
+        span.in_scope(|| self.inner.excise(topic.into(), key))?;
+        Ok(())
+    }
+
+    /// Flushes the held work and the batch objects so far, and saves the
+    /// attempt.
+    ///
+    /// # Errors
+    ///
+    /// Returns a state error with the category that Prosody gives the failure.
+    pub async fn commit(self: Arc<Self>, carrier: HashMap<String, String>) -> Result<(), FfiError> {
+        run(async move {
+            let span = with_parent(info_span!("Commit"), &self.propagator, &carrier);
+            self.inner.commit().instrument(span).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Leases the attempt's object of the batch definition at `index` in the
+    /// subscription.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FfiError::InvalidArgument`] for an index outside the
+    /// subscription, and a state error with the category that Prosody gives
+    /// any other failure.
+    pub async fn batch(self: Arc<Self>, index: u32) -> Result<Arc<BatchLease>, FfiError> {
+        run(async move {
+            let handle = self.batches.get(index as usize).ok_or_else(|| {
+                FfiError::InvalidArgument(format!("no batch definition at index {index}"))
+            })?;
+            BatchLease::new(self.inner.batch(handle).await?)
         })
         .await
     }

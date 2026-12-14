@@ -9,7 +9,8 @@
 //!
 //! The C# layer maps each [`FfiError`] variant to one public exception type.
 //! A caller mistake arrives as [`FfiError::InvalidArgument`] or
-//! [`FfiError::InvalidOperation`]. A keyed-state failure arrives as
+//! [`FfiError::InvalidOperation`]. A failure of the attempt's keyed state,
+//! batch objects, held sends, or commit arrives as
 //! [`FfiError::PermanentState`] or [`FfiError::TransientState`]. Every other
 //! variant is a broker or runtime failure.
 //!
@@ -19,6 +20,7 @@
 use std::ffi::NulError;
 
 use prosody::admin::{ProsodyAdminClientError, TopicConfigurationBuilderError, ValidationErrors};
+use prosody::batch::erased::ErasedBatchError;
 use prosody::cassandra::config::CassandraConfigurationBuilderError;
 use prosody::codec::{BinaryCodecError, JsonExtractError};
 use prosody::consumer::event_context::{BoxEventContextError, ErasedCategory, ErasedStateError};
@@ -149,10 +151,10 @@ pub enum FfiError {
     /// Recovered structurally from the erased seam's
     /// [`ErasedCategory::Permanent`]: configuration or deployment mistakes
     /// (unregistered name, identity mismatch, duplicate name, invalid TTL) and
-    /// a JSON `null` write. The
-    /// `flat_error` attribute generates a distinct `FfiException` subclass, so
-    /// the C# layer recovers the category from the exception type, never by
-    /// parsing the message.
+    /// a JSON `null` write. A batch method, held send, or commit with a
+    /// permanent failure also arrives here. The `flat_error` attribute
+    /// generates a distinct `FfiException` subclass, so the C# layer recovers
+    /// the category from the exception type, never by parsing the message.
     #[error("permanent state error: {0}")]
     PermanentState(String),
 
@@ -161,17 +163,19 @@ pub enum FfiError {
     /// Recovered structurally from the erased seam's
     /// [`ErasedCategory::Transient`]. A caller mistake that the glue detects,
     /// such as an invalid index, also folds into this category, so the event
-    /// retries.
+    /// retries. A batch lease that Prosody refuses arrives here too.
     #[error("transient state error: {0}")]
     TransientState(String),
 }
 
 /// Routes configuration and call-order errors to
-/// [`FfiError::InvalidOperation`]. A state reader error keeps its category.
+/// [`FfiError::InvalidOperation`], and a refused batch definition to
+/// [`FfiError::InvalidArgument`]. A state reader error keeps its category.
 impl From<HighLevelClientError<Codec>> for FfiError {
     fn from(error: HighLevelClientError<Codec>) -> Self {
         match error {
             HighLevelClientError::StateReader(error) => error.into(),
+            HighLevelClientError::Batch(_) => Self::InvalidArgument(error.to_string()),
             HighLevelClientError::ProducerConfiguration(_)
             | HighLevelClientError::SchedulerConfiguration(_)
             | HighLevelClientError::ConsumerConfiguration(_)
@@ -233,6 +237,17 @@ impl From<ErasedStateError> for FfiError {
         match error.category() {
             ErasedCategory::Permanent => Self::PermanentState(error.message().to_owned()),
             ErasedCategory::Transient => Self::TransientState(error.message().to_owned()),
+        }
+    }
+}
+
+/// Recovers the category of a batch error structurally, as for
+/// [`ErasedStateError`]. A batch error is never `Terminal`.
+impl From<ErasedBatchError> for FfiError {
+    fn from(error: ErasedBatchError) -> Self {
+        match error.category() {
+            ErasedCategory::Permanent => Self::PermanentState(error.message()),
+            ErasedCategory::Transient => Self::TransientState(error.message()),
         }
     }
 }

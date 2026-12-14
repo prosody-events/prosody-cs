@@ -66,6 +66,15 @@ public sealed partial class ClientOptions
     public string? KafkaRack { get; set; }
 
     /// <summary>
+    /// Closes a Kafka broker connection after this long without traffic. Every Kafka client of Prosody uses
+    /// it: the consumer, the producer, and the message loader. Set it only when the network drops idle
+    /// connections and you cannot tune the TCP keep-alive interval of the host. Use 62 seconds to about 24 days.
+    /// Falls back to <c>PROSODY_KAFKA_CONNECTIONS_MAX_IDLE</c>.
+    /// Default: no idle close.
+    /// </summary>
+    public TimeSpan? KafkaConnectionsMaxIdle { get; set; }
+
+    /// <summary>
     /// Consumer group ID. Should be set to your application name.
     /// Falls back to <c>PROSODY_GROUP_ID</c> environment variable.
     /// </summary>
@@ -139,14 +148,24 @@ public sealed partial class ClientOptions
 
     /// <summary>
     /// Maximum in-flight messages. At the limit, partitions stop reading, and their fetched records wait.
-    /// Default: 64.
+    /// It must be at most 1,024, and at least two times a <see cref="MaxRunLength"/> that you set.
+    /// Default: the largest of 64, two times <see cref="MaxConcurrency"/>, and two times
+    /// <see cref="MaxRunLength"/>, at most 1,024.
     /// </summary>
     public uint? MaxUncommitted { get; set; }
 
     /// <summary>
-    /// Capacity of the producer idempotence cache and of the consumer deduplication cache, which all
-    /// partitions share. Deduplication is always active; this value must be greater than 0. A value of
-    /// 0 is rejected when the client is built.
+    /// Most queued messages of one key that Prosody processes as one run. Prosody calls the handler once
+    /// for each message of the run, in order, but saves keyed state and commits offsets once for the run.
+    /// Use 1 to 512. The value 1 turns runs off.
+    /// Falls back to <c>PROSODY_MAX_RUN_LENGTH</c>.
+    /// Default: half of <see cref="MaxUncommitted"/> (32 with the default settings).
+    /// </summary>
+    public uint? MaxRunLength { get; set; }
+
+    /// <summary>
+    /// Capacity of the consumer deduplication cache, which all partitions share. Deduplication is always
+    /// active; this value must be greater than 0. A value of 0 is rejected when the client is built.
     /// Falls back to <c>PROSODY_IDEMPOTENCE_CACHE_SIZE</c> environment variable.
     /// Default: 8192.
     /// </summary>
@@ -168,13 +187,14 @@ public sealed partial class ClientOptions
     public TimeSpan? IdempotenceTtl { get; set; }
 
     /// <summary>
-    /// Handler timeout. Handlers running longer than this are cancelled.
+    /// Handler timeout. Handlers running longer than this are cancelled. It must be below
+    /// <see cref="StallThreshold"/>, or the consumer does not start.
     /// Default: 80% of <see cref="StallThreshold"/>.
     /// </summary>
     public TimeSpan? Timeout { get; set; }
 
     /// <summary>
-    /// Report unhealthy if no progress for this long.
+    /// Report unhealthy if no progress for this long. Use 1 millisecond to 24 hours.
     /// Default: 5 minutes.
     /// </summary>
     public TimeSpan? StallThreshold { get; set; }
@@ -307,7 +327,7 @@ public sealed partial class ClientOptions
     public string? CassandraPassword { get; set; }
 
     /// <summary>
-    /// Retention period for persistent timer and deferral data.
+    /// Retention period for persistent timer and deferral data. It must be at least 1 minute.
     /// Default: 1 year.
     /// </summary>
     public TimeSpan? CassandraRetention { get; set; }

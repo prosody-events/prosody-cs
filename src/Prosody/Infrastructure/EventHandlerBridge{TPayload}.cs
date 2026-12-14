@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Prosody.Batches;
 using Prosody.Errors;
 using Prosody.Messaging;
 using Prosody.State;
@@ -36,6 +37,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
     private readonly JsonTypeInfo<TPayload> _payloadTypeInfo;
     private readonly JsonSerializerOptions _jsonOptions;
     private readonly IReadOnlySet<StateDefinition> _stateDefinitions;
+    private readonly BatchDefinition[] _batches;
 
     [RequiresUnreferencedCode(
         "Reads PermanentErrorAttribute from handler methods via reflection. Use the constructor that accepts IPermanentErrorClassifier to avoid the reflection path."
@@ -46,24 +48,28 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
     public EventHandlerBridge(
         IProsodyHandler<TPayload> userHandler,
         JsonSerializerOptions jsonOptions,
-        IReadOnlySet<StateDefinition>? stateDefinitions = null
+        IReadOnlySet<StateDefinition>? stateDefinitions = null,
+        BatchDefinition[]? batches = null
     )
         : this(
             userHandler,
             jsonOptions,
             PermanentErrorResolver.Classifier(userHandler, typeof(IProsodyHandler<TPayload>)),
-            stateDefinitions
+            stateDefinitions,
+            batches
         ) { }
 
     public EventHandlerBridge(
         IProsodyHandler<TPayload> userHandler,
         JsonSerializerOptions jsonOptions,
         IPermanentErrorClassifier classifier,
-        IReadOnlySet<StateDefinition>? stateDefinitions = null
+        IReadOnlySet<StateDefinition>? stateDefinitions = null,
+        BatchDefinition[]? batches = null
     )
         : this(
             jsonOptions,
             stateDefinitions,
+            batches,
             BindMessageHandler(userHandler),
             BindExciseHandler(userHandler),
             BindTimerHandler(userHandler),
@@ -73,6 +79,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
     private EventHandlerBridge(
         JsonSerializerOptions jsonOptions,
         IReadOnlySet<StateDefinition>? stateDefinitions,
+        BatchDefinition[]? batches,
         Func<ProsodyContext, Message<TPayload>, CancellationToken, Task<byte[]>> onMessage,
         Func<ProsodyContext, ExciseMessage, CancellationToken, Task<byte[]>> onExcise,
         Func<ProsodyContext, ProsodyTimer, CancellationToken, Task<byte[]>> onTimer,
@@ -84,6 +91,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
 
         _jsonOptions = jsonOptions;
         _stateDefinitions = stateDefinitions ?? new HashSet<StateDefinition>();
+        _batches = batches ?? [];
         _payloadTypeInfo = StateInterop.ResolveTypeInfo<TPayload>(jsonOptions);
         _onMessage = onMessage;
         _onExcise = onExcise;
@@ -125,20 +133,23 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
     internal static EventHandlerBridge<TPayload> Responding<TResponse>(
         IProsodyRequestHandler<TPayload, TResponse> handler,
         JsonSerializerOptions jsonOptions,
-        IReadOnlySet<StateDefinition> stateDefinitions
+        IReadOnlySet<StateDefinition> stateDefinitions,
+        BatchDefinition[]? batches = null
     ) =>
         Responding(
             handler,
             jsonOptions,
             stateDefinitions,
-            PermanentErrorResolver.Classifier(handler, typeof(IProsodyRequestHandler<TPayload, TResponse>))
+            PermanentErrorResolver.Classifier(handler, typeof(IProsodyRequestHandler<TPayload, TResponse>)),
+            batches
         );
 
     internal static EventHandlerBridge<TPayload> Responding<TResponse>(
         IProsodyRequestHandler<TPayload, TResponse> handler,
         JsonSerializerOptions jsonOptions,
         IReadOnlySet<StateDefinition> stateDefinitions,
-        IPermanentErrorClassifier classifier
+        IPermanentErrorClassifier classifier,
+        BatchDefinition[]? batches = null
     )
     {
         ArgumentNullException.ThrowIfNull(handler);
@@ -148,6 +159,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
         return new EventHandlerBridge<TPayload>(
             jsonOptions,
             stateDefinitions,
+            batches,
             async (context, message, cancellationToken) =>
                 EventHandlerBridge.SerializeResponse(
                     await handler.OnMessageAsync(context, message, cancellationToken).ConfigureAwait(false),
@@ -186,7 +198,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
         var isResponseRequested = message.IsResponseRequested();
 
         return HandleMessageAsync(
-            new ProsodyContext(context, _jsonOptions, _stateDefinitions),
+            new ProsodyContext(context, _jsonOptions, _stateDefinitions, _batches),
             topic,
             key,
             partition,
@@ -218,7 +230,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
             message.IsResponseRequested()
         );
         return EventHandlerBridge.InvokeHandlerAsync(
-            ct => _onExcise(new ProsodyContext(context, _jsonOptions, _stateDefinitions), record, ct),
+            ct => _onExcise(new ProsodyContext(context, _jsonOptions, _stateDefinitions, _batches), record, ct),
             _isExcisePermanent,
             context.OnCancel,
             carrier,
@@ -239,7 +251,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
     /// <inheritdoc/>
     public Task<NativeResult> OnTimer(Native.Context context, Native.Timer timer, Dictionary<string, string> carrier) =>
         HandleTimerAsync(
-            new ProsodyContext(context, _jsonOptions, _stateDefinitions),
+            new ProsodyContext(context, _jsonOptions, _stateDefinitions, _batches),
             new ProsodyTimer(timer),
             context.OnCancel,
             carrier

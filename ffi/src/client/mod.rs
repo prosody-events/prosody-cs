@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tracing::field::Empty;
 use tracing::{Instrument, info_span};
 
+use crate::batch::NativeBatchDefinition;
 use crate::cancellation::{CancellationSignal, cancellable};
 use crate::config::{
     build_cassandra_config, build_consumer_builders, build_producer_config, get_mode,
@@ -22,6 +23,7 @@ use crate::published::{
 use crate::runtime::run;
 use crate::state::with_parent;
 use crate::types::{ClientOptions, ConsumerState, EventMetadata, ReadCache};
+use prosody::batch::erased::ErasedDefinition;
 use prosody::codec::BinaryPayload;
 use prosody::high_level::erased::{
     ErasedConsumerState, ErasedReadCache, SharedHighLevelClient, new_erased,
@@ -154,20 +156,30 @@ impl ProsodyClient {
         .await
     }
 
-    /// Subscribes the handler. The consumer owns it until unsubscribe.
+    /// Subscribes the handler with its batch definitions. The consumer owns
+    /// them until unsubscribe.
     ///
     /// # Errors
     ///
-    /// Returns [`FfiError::InvalidOperation`] if the consumer is already
-    /// subscribed, and [`FfiError::Client`] if the consumer fails to start.
+    /// Returns [`FfiError::InvalidArgument`] for an invalid batch definition,
+    /// [`FfiError::InvalidOperation`] if the consumer is already subscribed,
+    /// and [`FfiError::Client`] if the consumer fails to start.
     pub async fn subscribe(
         self: Arc<Self>,
         handler: Arc<dyn EventHandler>,
+        batches: Vec<NativeBatchDefinition>,
     ) -> Result<(), FfiError> {
         run(async move {
-            // Wrap the handler with a trace propagator
-            let cs_handler = CsHandler::new(handler, Arc::new(new_propagator()));
-            self.client.subscribe(cs_handler).await?;
+            let definitions = batches
+                .into_iter()
+                .map(ErasedDefinition::try_from)
+                .collect::<Result<Vec<_>, _>>()?;
+            let propagator = Arc::new(new_propagator());
+            self.client
+                .subscribe_with(definitions, move |handles| {
+                    CsHandler::new(handler, propagator, handles)
+                })
+                .await?;
 
             Ok(())
         })

@@ -33,10 +33,11 @@ public sealed partial class ClientOptions
     public string? StateOwnedCacheSize { get; set; }
 
     /// <summary>
-    /// Bytes of in-memory writes the local keyed-state cache holds for each assigned partition
-    /// before it flushes them to disk. Memory use scales with the number of assigned partitions.
+    /// Memory budget, such as <c>256 MiB</c>, for the in-memory writes of all assigned partitions together.
+    /// Each new partition gets an equal share of the budget, at most 64 MiB, and flushes to disk at its share.
+    /// It must be at least 8 MiB.
     /// Uses <c>PROSODY_STATE_MEMTABLE_SIZE</c> when omitted.
-    /// Otherwise, the storage engine's default of 64 MiB applies.
+    /// Default: 192 MiB.
     /// </summary>
     public string? StateMemtableSize { get; set; }
 

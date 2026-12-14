@@ -1,6 +1,7 @@
 use super::{Arc, Context, EventHandler, HandlerResult, HandlerResultCode, HashMap, Timer};
 use crate::error::CsHandlerError;
 use opentelemetry::propagation::{TextMapCompositePropagator, TextMapPropagator};
+use prosody::batch::erased::ErasedHandle;
 use prosody::codec::BinaryPayload;
 use prosody::consumer::DemandType;
 use prosody::consumer::event_context::EventContext;
@@ -39,31 +40,40 @@ fn map_handler_result(result: HandlerResult) -> Result<BinaryPayload, CsHandlerE
 /// - Distributed tracing context propagation via OpenTelemetry
 /// - Conversion between prosody message types and FFI-friendly wrappers
 /// - Error classification for retry logic
+#[derive(Clone)]
 pub(crate) struct CsHandler {
     /// C# event handler implementation receiving messages and timers.
     handler: Arc<dyn EventHandler>,
     /// OpenTelemetry propagator for distributed tracing context injection.
     propagator: Arc<TextMapCompositePropagator>,
-}
-
-impl Clone for CsHandler {
-    fn clone(&self) -> Self {
-        Self {
-            handler: Arc::clone(&self.handler),
-            propagator: Arc::clone(&self.propagator),
-        }
-    }
+    /// The handles of the subscription's batch definitions, in order.
+    batches: Arc<[ErasedHandle]>,
 }
 
 impl CsHandler {
     pub(crate) fn new(
         handler: Arc<dyn EventHandler>,
         propagator: Arc<TextMapCompositePropagator>,
+        batches: Vec<ErasedHandle>,
     ) -> Self {
         Self {
             handler,
             propagator,
+            batches: batches.into(),
         }
+    }
+
+    /// Wraps the event context of one handler call for C#.
+    fn context<C>(&self, context: C, demand: DemandType) -> Arc<Context>
+    where
+        C: EventContext<Payload = BinaryPayload>,
+    {
+        Arc::new(Context::new(
+            context.boxed(),
+            Arc::clone(&self.propagator),
+            demand,
+            Arc::clone(&self.batches),
+        ))
     }
 
     fn record_args<C, P, M>(
@@ -81,12 +91,12 @@ impl CsHandler {
         let mut carrier = HashMap::with_capacity(2);
         self.propagator
             .inject_context(&span.context(), &mut carrier);
-        let context = Arc::new(Context::new(
-            context.boxed(),
-            Arc::clone(&self.propagator),
-            demand,
-        ));
-        (span, context, Arc::new(message.into()), carrier)
+        (
+            span,
+            self.context(context, demand),
+            Arc::new(message.into()),
+            carrier,
+        )
     }
 }
 
@@ -172,11 +182,7 @@ impl FallibleHandler for CsHandler {
             .inject_context(&span.context(), &mut carrier);
 
         // Wrap the context and timer for C#
-        let ctx = Arc::new(Context::new(
-            context.boxed(),
-            Arc::clone(&self.propagator),
-            demand,
-        ));
+        let ctx = self.context(context, demand);
         let tmr = Arc::new(Timer::new(trigger));
 
         // Call the C# handler - it returns a result with code and optional

@@ -22,15 +22,21 @@ pub struct AdminClient {
 
 #[uniffi::export]
 impl AdminClient {
-    /// Creates a new admin client connected to the given brokers.
+    /// Creates a new admin client connected to the given brokers. A
+    /// `connections_max_idle` closes a broker connection after that long
+    /// without traffic.
     ///
     /// # Errors
     ///
     /// Returns [`FfiError`] if configuration is invalid or the underlying
     /// client fails to initialize.
     #[uniffi::constructor]
-    pub fn new(bootstrap_servers: Vec<String>) -> Result<Self, FfiError> {
-        let config = AdminConfiguration::new(bootstrap_servers)?;
+    pub fn new(
+        bootstrap_servers: Vec<String>,
+        connections_max_idle: Option<Duration>,
+    ) -> Result<Self, FfiError> {
+        let mut config = AdminConfiguration::new(bootstrap_servers)?;
+        config.connections_max_idle = connections_max_idle;
         let client = ProsodyAdminClient::new(&config)?;
 
         Ok(Self {
