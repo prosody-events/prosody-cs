@@ -69,7 +69,8 @@ public sealed partial class ClientOptions
     public TimeSpan? DeferFailureWindow { get; set; }
 
     /// <summary>
-    /// Maximum deferred store cache entries per Cassandra defer store.
+    /// Capacity of each of the two defer caches of a consumer: deferred messages and deferred timers.
+    /// All partitions share these caches. Raise the value for a consumer with many partitions.
     /// Default: 8192.
     /// </summary>
     /// <remarks>Environment variable: <c>PROSODY_DEFER_STORE_CACHE_SIZE</c></remarks>

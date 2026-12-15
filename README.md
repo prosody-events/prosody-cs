@@ -844,6 +844,13 @@ When a key gets a backlog, Prosody processes its queued messages as one run. It 
 message, in order. It saves keyed state and commits offsets once for the run. `MaxRunLength` sets the longest run (1 to
 512). The value 1 turns runs off.
 
+When a later message of a run fails, the messages before it still complete. Prosody saves their keyed state, sends,
+and offsets. Only the failed message goes to the normal retry or defer path. When the first message fails, or the
+run fails as a whole, Prosody processes each message again alone. If the failed message already added work to a batch
+object, Prosody runs the earlier messages again as a shorter run with new batch objects. A handler must therefore
+accept a second call for the same message, as for any retry. A `CommitAsync` checkpoint in such a message can apply
+again.
+
 A batch object holds the work of one key for another system, such as rows to insert. Define it once, register it with
 `SubscribeAsync`, and lease it in the handler. The calls of a run share the object, and Prosody flushes it once at the
 end of the attempt:
