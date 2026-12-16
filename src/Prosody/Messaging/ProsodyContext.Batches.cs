@@ -145,7 +145,7 @@ public sealed partial class ProsodyContext
         try
         {
             var native = await NativeErrors.RunAsync(() => _native.Batch(index)).ConfigureAwait(false);
-            return new BatchLease<T>(native, ((BatchCell<T>)native.Object()).Value, mark);
+            return new BatchLease<T>(native, mark);
         }
         catch
         {

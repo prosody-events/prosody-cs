@@ -13,9 +13,8 @@ use crate::error::FfiError;
 /// one `await using` scope.
 ///
 /// While the lease lives, a commit, the end of the attempt, and a second lease
-/// of the same definition wait for it. [`release`](Self::release) ends the
-/// lease. The lease also ends when C# disposes it, or when its handler call
-/// ends.
+/// of the same definition wait for it. The lease ends when C# disposes it, or
+/// when its handler call ends.
 #[derive(uniffi::Object)]
 pub struct BatchLease {
     object: Arc<dyn BatchObject>,
@@ -46,19 +45,19 @@ impl BatchLease {
             lease: Mutex::new(Some(lease)),
         }))
     }
+
+    /// Ends the lease. A repeated call does nothing.
+    pub(crate) fn release(&self) {
+        let lease = self.lease.lock().take();
+        drop(lease);
+    }
 }
 
 #[uniffi::export]
 impl BatchLease {
-    /// Returns the C# object of the lease.
+    /// Returns the C# object of the lease, or `None` after the lease ends.
     #[must_use]
-    pub fn object(&self) -> Arc<dyn BatchObject> {
-        Arc::clone(&self.object)
-    }
-
-    /// Ends the lease. A repeated call does nothing.
-    pub fn release(&self) {
-        let lease = self.lease.lock().take();
-        drop(lease);
+    pub fn object(&self) -> Option<Arc<dyn BatchObject>> {
+        self.lease.lock().as_ref().map(|_| Arc::clone(&self.object))
     }
 }

@@ -25,30 +25,24 @@ public sealed class BatchLease<T> : IAsyncDisposable
 {
     private readonly Native.BatchLease _native;
     private readonly LeaseMark _mark;
-    private T? _value;
 
-    internal BatchLease(Native.BatchLease native, T value, LeaseMark mark)
+    internal BatchLease(Native.BatchLease native, LeaseMark mark)
     {
         _native = native;
-        _value = value;
         _mark = mark;
     }
 
     /// <summary>Gets the batch object of the attempt.</summary>
     /// <exception cref="ObjectDisposedException">The lease has ended.</exception>
-    public T Value => Volatile.Read(ref _value) ?? throw new ObjectDisposedException(GetType().Name);
+    public T Value =>
+        _native.Object() is { } cell ? ((BatchCell<T>)cell).Value : throw new ObjectDisposedException(GetType().Name);
 
     /// <summary>Ends the lease. A repeated call does nothing.</summary>
     /// <remarks>The method completes at once. It does not await, so the end of the lease reaches the caller.</remarks>
     public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _value, null) is not null)
-        {
-            _mark.Release();
-            _native.Release();
-            _native.Dispose();
-        }
-
+        _mark.Release();
+        _native.Dispose();
         return ValueTask.CompletedTask;
     }
 }

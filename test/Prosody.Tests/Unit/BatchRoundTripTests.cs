@@ -88,13 +88,16 @@ public sealed class BatchRoundTripTests
         await client.SendAsync(input, "key-1", "first", TestContext.Current.CancellationToken);
 
         var batch = await flushed.ReceiveAsync(Deadline, TestContext.Current.CancellationToken);
+        var ended = Assert.Single(undisposed);
+        var endedValue = Record.Exception(() => ended.Value);
         await client.UnsubscribeAsync();
-        foreach (var lease in undisposed)
-        {
-            await lease.DisposeAsync();
-        }
+        await ended.DisposeAsync();
 
-        Assert.Equal(["first"], batch);
+        Assert.Multiple(
+            () => Assert.Equal(["first"], batch),
+            () => Assert.IsType<ObjectDisposedException>(endedValue),
+            () => Assert.Throws<ObjectDisposedException>(() => ended.Value)
+        );
     }
 
     private static Task<ProsodyClient> CreateClientAsync(params string[] topics) =>
