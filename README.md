@@ -164,8 +164,9 @@ partition, applying backpressure upstream.
 
 ### Monopolization Detection (Pipeline Mode)
 
-Rejects keys that consume too much execution time. Detection is off by default. It defers a key with a steady backlog,
-and runs process such a key fastest, so turn it on only when a slow key must not hold the slots of its partition.
+Rejects keys that consume too much execution time. Detection is off by default. It defers a key that has a steady
+backlog, but runs process such a key fastest. Turn detection on only when one slow key must not hold the slots of its
+partition.
 
 The middleware tracks per-key execution time in 5-minute rolling windows. Keys exceeding 90% of window time are rejected
 with a transient error, routing them through defer.

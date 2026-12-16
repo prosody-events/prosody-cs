@@ -75,6 +75,8 @@ where
 }
 
 /// Makes the caller's trace context the parent of `span` and returns `span`.
+/// The context methods build their spans by hand for it, because
+/// `#[instrument]` cannot take a parent from a C# carrier.
 ///
 /// A failure to set the parent is logged at debug level. The span stays usable.
 pub(crate) fn with_parent(

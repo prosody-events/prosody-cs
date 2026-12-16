@@ -114,8 +114,8 @@ public sealed partial class ClientOptions
     // ========================================================================
 
     /// <summary>
-    /// Enable hot key protection. Detection defers a key with a steady backlog, which runs process
-    /// fastest, so turn it on only when a slow handler on one key must not hold the slots of its partition.
+    /// Enable hot key protection. Detection defers a key that has a steady backlog, but runs process such
+    /// a key fastest. Turn it on only when a slow handler on one key must not hold the slots of its partition.
     /// Default: <c>false</c>.
     /// </summary>
     public bool? MonopolizationEnabled { get; set; }
