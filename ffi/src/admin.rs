@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use crate::error::FfiError;
 use crate::runtime::run;
-use prosody::admin::{AdminConfiguration, ProsodyAdminClient, TopicConfiguration};
+use prosody::admin::{
+    AdminConfiguration, ProsodyAdminClient, ProsodyAdminClientError, TopicConfiguration,
+};
 
 /// Async client for Kafka topic administration.
 ///
@@ -24,20 +26,31 @@ pub struct AdminClient {
 impl AdminClient {
     /// Creates a new admin client connected to the given brokers. A
     /// `connections_max_idle` closes a broker connection after that long
-    /// without traffic.
+    /// without traffic. Without it, `PROSODY_KAFKA_CONNECTIONS_MAX_IDLE`
+    /// applies.
     ///
     /// # Errors
     ///
-    /// Returns [`FfiError`] if configuration is invalid or the underlying
-    /// client fails to initialize.
+    /// Returns [`FfiError::AdminConfiguration`] for an invalid value,
+    /// [`FfiError::InvalidOperation`] for an environment value that does not
+    /// parse, and [`FfiError::Admin`] if the client fails to initialize.
     #[uniffi::constructor]
     pub fn new(
         bootstrap_servers: Vec<String>,
         connections_max_idle: Option<Duration>,
     ) -> Result<Self, FfiError> {
-        let mut config = AdminConfiguration::new(bootstrap_servers)?;
-        config.connections_max_idle = connections_max_idle;
-        let client = ProsodyAdminClient::new(&config)?;
+        let mut builder = AdminConfiguration::builder();
+        builder.bootstrap_servers(bootstrap_servers);
+        if let Some(idle) = connections_max_idle {
+            builder.connections_max_idle(idle);
+        }
+        let config = builder
+            .build()
+            .map_err(|error| FfiError::InvalidOperation(error.to_string()))?;
+        let client = ProsodyAdminClient::new(&config).map_err(|error| match error {
+            ProsodyAdminClientError::Validation(errors) => FfiError::AdminConfiguration(errors),
+            error => FfiError::Admin(error),
+        })?;
 
         Ok(Self {
             client: Arc::new(client),

@@ -1394,7 +1394,7 @@ await admin.DeleteTopicAsync("test-topic");
 The `AdminClient` constructor accepts:
 
 - `bootstrapServers` (params string[]): Kafka bootstrap servers (required)
-- `kafkaConnectionsMaxIdle` (TimeSpan?): Close a broker connection after this long without traffic (optional, 62 seconds or more)
+- `kafkaConnectionsMaxIdle` (TimeSpan?): Close a broker connection after this long without traffic (optional, 62 seconds or more). Without it, `PROSODY_KAFKA_CONNECTIONS_MAX_IDLE` applies.
 
 Or via environment variable:
 
