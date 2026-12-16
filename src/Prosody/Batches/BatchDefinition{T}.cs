@@ -1,3 +1,5 @@
+using Prosody.Infrastructure;
+
 namespace Prosody.Batches;
 
 /// <summary>A batch definition whose objects have the type <typeparamref name="T"/>.</summary>
@@ -17,5 +19,12 @@ public sealed class BatchDefinition<T> : BatchDefinition
 
     /// <inheritdoc/>
     internal override Native.NativeBatchDefinition ToNative() =>
-        Options.ToNative(Name, new BatchFactoryBridge<T>(_make), _methods);
+        new(
+            Name: Name,
+            Factory: new BatchFactoryBridge<T>(_make),
+            Class: _methods,
+            MaxWait: Durations.ToNative(Options.MaxWait),
+            MaxSize: Options.MaxSize,
+            MaxMessages: Options.MaxMessages
+        );
 }

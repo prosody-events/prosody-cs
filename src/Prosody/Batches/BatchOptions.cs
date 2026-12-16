@@ -1,5 +1,3 @@
-using Prosody.Infrastructure;
-
 namespace Prosody.Batches;
 
 /// <summary>The limits of a <see cref="BatchDefinition{T}"/>. Prosody checks each value.</summary>
@@ -21,20 +19,4 @@ public sealed record BatchOptions
     /// Gets the number of messages at which a run ends. <see langword="null"/> sets no limit.
     /// </summary>
     public uint? MaxMessages { get; init; }
-
-    /// <summary>Converts the options for the definition named <paramref name="name"/>.</summary>
-    /// <exception cref="ArgumentOutOfRangeException"><see cref="MaxWait"/> is negative.</exception>
-    internal Native.NativeBatchDefinition ToNative(
-        string name,
-        Native.BatchFactory factory,
-        Native.BatchMethod[]? methods
-    ) =>
-        new(
-            Name: name,
-            Factory: factory,
-            Class: methods,
-            MaxWait: Durations.ToNative(MaxWait),
-            MaxSize: MaxSize,
-            MaxMessages: MaxMessages
-        );
 }
