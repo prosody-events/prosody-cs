@@ -116,7 +116,7 @@ Set `Subsystem` to make this client answer requests. Without it, the client cons
 |---|---|---|
 | `MaxConcurrency` / `PROSODY_MAX_CONCURRENCY` | Max messages being processed simultaneously | 32 |
 | `MaxUncommitted` / `PROSODY_MAX_UNCOMMITTED` | Max in-flight messages; at the limit, partitions stop reading, and their fetched records wait. At most 1,024, and at least two times a `MaxRunLength` that you set. | Largest of 64, 2 × `MaxConcurrency`, and 2 × `MaxRunLength`, at most 1,024 |
-| `MaxRunLength` / `PROSODY_MAX_RUN_LENGTH` | Most queued messages of one key that Prosody processes as one run (1 to 512). Prosody saves keyed state and commits offsets once for the run. The value 1 turns runs off. | Half of `MaxUncommitted` (32) |
+| `MaxRunLength` / `PROSODY_MAX_RUN_LENGTH` | Most queued messages of one key that Prosody processes as one run (1 to 512). Prosody saves keyed state and marks the messages done once for the run. The value 1 turns runs off. | Half of `MaxUncommitted` (32 with the defaults) |
 | `Timeout` / `PROSODY_TIMEOUT` | Cancel handler if it runs longer than this; must be below `StallThreshold` | 80% of stall threshold |
 | `CommitInterval` / `PROSODY_COMMIT_INTERVAL` | How often to save progress to Kafka | 1s |
 | `PollInterval` / `PROSODY_POLL_INTERVAL` | How often to serve Kafka events, such as rebalances, and store the offsets of finished messages | 100ms |

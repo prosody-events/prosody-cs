@@ -10,13 +10,15 @@ public sealed record BatchOptions
     public TimeSpan? MaxWait { get; init; }
 
     /// <summary>
-    /// Gets the size, as <see cref="ISized.Count"/> reports it, at which an object flushes and its run ends.
+    /// Gets the largest size of one object, as <see cref="ISized.Count"/> reports it. A run ends after the call
+    /// that brings the object to this size or above, and the object flushes alone at the end of the attempt.
     /// The objects need <see cref="ISized"/>. <see langword="null"/> sets no limit.
     /// </summary>
     public uint? MaxSize { get; init; }
 
     /// <summary>
-    /// Gets the number of messages at which a run ends. <see langword="null"/> sets no limit.
+    /// Gets the most messages in one object. A run ends after the call that brings the object to this count.
+    /// <see langword="null"/> sets no limit.
     /// </summary>
     public uint? MaxMessages { get; init; }
 }

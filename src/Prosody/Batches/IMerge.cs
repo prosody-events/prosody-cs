@@ -14,7 +14,7 @@ public interface IMerge<in TSelf>
     /// <summary>
     /// Adds the work of <paramref name="other"/> to this object, as <see cref="List{T}.AddRange"/> does.
     /// Copy the work of <paramref name="other"/>, and do not change it. The merged object must flush the
-    /// same work as its members do alone.
+    /// same work, under the same ids, as the objects that it merged do alone.
     /// </summary>
     /// <param name="other">An object of the same definition.</param>
     void Merge(TSelf other);

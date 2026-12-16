@@ -66,7 +66,7 @@ pub trait BatchObject: Send + Sync {
     /// Returns the failure of the C# method.
     async fn merge(&self, other: Arc<dyn BatchObject>) -> Result<(), BatchError>;
 
-    /// Runs after the source commits.
+    /// Runs after Prosody saves the keyed state and marks the message done.
     ///
     /// # Errors
     ///
@@ -98,7 +98,7 @@ pub trait BatchFactory: Send + Sync {
 pub enum BatchMethod {
     /// The first phase of a two-phase flush.
     PreFlush,
-    /// The step after the source commits.
+    /// The step after Prosody saves the keyed state and marks the message done.
     PostFlush,
     /// The release of a failed attempt's work.
     Abort,

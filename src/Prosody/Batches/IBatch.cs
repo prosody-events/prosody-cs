@@ -6,9 +6,12 @@ namespace Prosody.Batches;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Prosody makes one object for each key and attempt with the factory of its
-/// <see cref="BatchDefinition{T}"/>. The handler calls of a run share the object, and Prosody flushes it
-/// once at the end of the attempt. Use the object only inside the body of <c>ProsodyContext.BatchAsync</c>.
+/// The factory of the <see cref="BatchDefinition{T}"/> makes an object at the first access in an attempt,
+/// and later accesses in that attempt get the same object. The handler calls of a run share the object.
+/// Prosody flushes each object once in an attempt that succeeds: after the handler calls, or earlier at a
+/// <c>CommitAsync</c>. The next access after a commit gets a new object. A group flush with
+/// <see cref="BatchOptions.MaxWait"/> also makes a group object with the factory. Use the object only inside
+/// the body of <c>ProsodyContext.BatchAsync</c>.
 /// Do not use the handler context inside a batch method.
 /// </para>
 /// <para>
@@ -20,8 +23,8 @@ namespace Prosody.Batches;
 public interface IBatch
 {
     /// <summary>
-    /// Makes the work of the object durable. A retry or a redelivery can flush the same work again, so a
-    /// repeat must change nothing and succeed.
+    /// Makes the work of the object durable. A retry, a redelivery, or a failed group can flush the same work
+    /// again, so a repeat must change nothing and succeed.
     /// </summary>
     /// <param name="cancellationToken">
     /// Fires when Prosody stops the flush, such as at shutdown. A failure after it fires is transient.

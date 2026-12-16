@@ -4,7 +4,7 @@
 //! handlers during event processing. It enables handlers to:
 //!
 //! - Schedule, reschedule, and cancel timers for the current message key
-//! - Hold sends and excises until the attempt succeeds, and commit them
+//! - Hold sends and excises until the next commit or the end of the attempt
 //! - Lease the attempt's batch objects
 //! - Check for and respond to cancellation requests
 //! - Propagate OpenTelemetry tracing context across service boundaries
@@ -290,8 +290,8 @@ impl Context {
         Ok(())
     }
 
-    /// Flushes the held work and the batch objects so far, and saves the
-    /// attempt.
+    /// Sends the held records, flushes the batch objects, and saves the keyed
+    /// state of the attempt so far.
     ///
     /// # Errors
     ///

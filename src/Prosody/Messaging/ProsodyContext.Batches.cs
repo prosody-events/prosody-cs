@@ -16,8 +16,8 @@ public sealed partial class ProsodyContext
 
     /// <summary>
     /// Holds a message until the next <see cref="CommitAsync"/> or the end of the attempt, and serializes
-    /// <paramref name="payload"/> with the client's <see cref="JsonSerializerOptions"/>. A failed attempt
-    /// sends nothing.
+    /// <paramref name="payload"/> with the client's <see cref="JsonSerializerOptions"/>. If the handler fails,
+    /// Prosody drops the records that it still holds.
     /// </summary>
     /// <typeparam name="T">The type of the payload to serialize as JSON.</typeparam>
     /// <param name="topic">The topic to send to.</param>
@@ -80,7 +80,7 @@ public sealed partial class ProsodyContext
 
     /// <summary>
     /// Holds an excise record for <paramref name="key"/> until the next <see cref="CommitAsync"/> or the end
-    /// of the attempt. A failed attempt sends nothing.
+    /// of the attempt. If the handler fails, Prosody drops the records that it still holds.
     /// </summary>
     /// <param name="topic">The topic to send to.</param>
     /// <param name="key">The key to excise.</param>
@@ -95,8 +95,10 @@ public sealed partial class ProsodyContext
     }
 
     /// <summary>
-    /// Saves the attempt so far: flushes the held sends and the batch objects, and saves the keyed state.
-    /// A later failure of the attempt does not undo this work.
+    /// Sends the held records, flushes the batch objects, and saves the keyed state of the attempt so far.
+    /// A later failure does not undo this work. The retry calls the handler again from the start, on the
+    /// saved state, so the handler must give the same result when it runs again. Prosody still marks the
+    /// message done only at the end of the attempt.
     /// </summary>
     /// <exception cref="TransientStateException">
     /// The call runs inside the body of <see cref="BatchAsync{T}"/>. Commit after the body.

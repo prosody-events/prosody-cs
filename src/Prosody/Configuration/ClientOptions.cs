@@ -156,7 +156,7 @@ public sealed partial class ClientOptions
 
     /// <summary>
     /// Most queued messages of one key that Prosody processes as one run. Prosody calls the handler once
-    /// for each message of the run, in order, but saves keyed state and commits offsets once for the run.
+    /// for each message of the run, in order, but saves keyed state and marks the messages done once for the run.
     /// Use 1 to 512. The value 1 turns runs off.
     /// Falls back to <c>PROSODY_MAX_RUN_LENGTH</c>.
     /// Default: half of <see cref="MaxUncommitted"/> (32 with the default settings).
