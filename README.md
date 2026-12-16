@@ -879,7 +879,8 @@ await using (var lease = await prosodyContext.BatchAsync(rows))
 ```
 
 Hold a lease only for the work that adds to the object. While it lives, a commit and a second lease of the same batch
-wait for it, so Prosody refuses both at once with a `TransientStateException`. `lease.Value` throws
+wait for it, so Prosody refuses both at once with a `TransientStateException`. Call `BatchAsync` in the method that
+disposes the lease: Prosody cannot see a lease that an async helper method returns. `lease.Value` throws
 `ObjectDisposedException` after the lease ends.
 
 `BatchOptions` sets the limits: `MaxSize` (needs `ISized`), `MaxMessages`, and `MaxWait` (needs `IMerge<T>`, which

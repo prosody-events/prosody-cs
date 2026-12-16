@@ -116,6 +116,11 @@ public sealed partial class ProsodyContext
     /// <typeparam name="T">The type of the batch object.</typeparam>
     /// <param name="definition">A definition that the subscription registered.</param>
     /// <returns>The lease. Dispose it when the scope ends.</returns>
+    /// <remarks>
+    /// Call this method in the method that disposes the lease, not in an async helper method. The context
+    /// cannot see a lease that an async helper returns, so a commit in its scope waits until the handler
+    /// times out.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
     /// <exception cref="TransientStateException">
     /// The subscription did not register <paramref name="definition"/>, or the call runs inside a lease of

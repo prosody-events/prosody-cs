@@ -16,6 +16,11 @@ namespace Prosody.Batches;
 /// <see cref="Release"/> outside any <see langword="async"/> method of the library. A released mark stays
 /// in the chain until a later <see cref="Enter"/> or <see cref="Release"/> skips it, and every check skips it.
 /// </para>
+/// <para>
+/// An async helper method that calls <c>BatchAsync</c> keeps the mark in its own flow, so the helper's caller
+/// has no mark. A check against the live leases of the handler call cannot close this gap: it would also
+/// refuse the concurrent leases of a handler that adds items in parallel.
+/// </para>
 /// </remarks>
 internal sealed class LeaseMark
 {
