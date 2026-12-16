@@ -8,7 +8,7 @@ namespace Prosody.Batches;
 /// <para>
 /// Prosody makes one object for each key and attempt with the factory of its
 /// <see cref="BatchDefinition{T}"/>. The handler calls of a run share the object, and Prosody flushes it
-/// once at the end of the attempt. Use the object only inside the scope of a <see cref="BatchLease{T}"/>.
+/// once at the end of the attempt. Use the object only inside the body of <c>ProsodyContext.BatchAsync</c>.
 /// Do not use the handler context inside a batch method.
 /// </para>
 /// <para>

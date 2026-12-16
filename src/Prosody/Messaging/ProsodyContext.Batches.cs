@@ -7,7 +7,7 @@ using Prosody.State;
 
 namespace Prosody.Messaging;
 
-// This file owns the members that hold sends and excises, commit the attempt, and lease batch objects.
+// This file owns the members that hold sends and excises, commit the attempt, and use batch objects.
 
 public sealed partial class ProsodyContext
 {
@@ -99,7 +99,7 @@ public sealed partial class ProsodyContext
     /// A later failure of the attempt does not undo this work.
     /// </summary>
     /// <exception cref="TransientStateException">
-    /// The call runs inside the scope of a <see cref="BatchLease{T}"/>. Dispose the lease first.
+    /// The call runs inside the body of <see cref="BatchAsync{T}"/>. Commit after the body.
     /// </exception>
     /// <exception cref="StateException">The commit failed. The subclass gives the category.</exception>
     public Task CommitAsync()
@@ -110,53 +110,63 @@ public sealed partial class ProsodyContext
     }
 
     /// <summary>
-    /// Leases the attempt's object of <paramref name="definition"/>. The first lease in an attempt makes
-    /// the object, and later leases get the same object until a commit flushes it.
+    /// Runs <paramref name="body"/> with the attempt's object of <paramref name="definition"/>. The first call in an
+    /// attempt makes the object, and later calls get the same object until a commit flushes it.
     /// </summary>
     /// <typeparam name="T">The type of the batch object.</typeparam>
     /// <param name="definition">A definition that the subscription registered.</param>
-    /// <returns>The lease. Dispose it when the scope ends.</returns>
+    /// <param name="body">
+    /// Adds work to the object. Use the object only inside the body: Prosody does not flush work that is added
+    /// after the body ends.
+    /// </param>
     /// <remarks>
-    /// Call this method in the method that disposes the lease, not in an async helper method. The context
-    /// cannot see a lease that an async helper returns, so a commit in its scope waits until the handler
-    /// times out.
+    /// A commit, the end of the attempt, and a second call for the same definition wait for the body. So inside
+    /// the body, a commit or a call for the same definition fails at once. Keep the body short.
     /// </remarks>
-    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    /// <example>
+    /// <code>
+    /// await context.BatchAsync(Rows, rows =&gt;
+    /// {
+    ///     rows.Add(message.Payload);
+    ///     return Task.CompletedTask;
+    /// });
+    /// </code>
+    /// </example>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="TransientStateException">
-    /// The subscription did not register <paramref name="definition"/>, or the call runs inside a lease of
-    /// the same definition.
+    /// The subscription did not register <paramref name="definition"/>, or the call runs inside the body of the
+    /// same definition.
     /// </exception>
-    /// <exception cref="StateException">The factory or the lease failed. The subclass gives the category.</exception>
-    public Task<BatchLease<T>> BatchAsync<T>(BatchDefinition<T> definition)
+    /// <exception cref="StateException">The factory or the access failed. The subclass gives the category.</exception>
+    public Task BatchAsync<T>(BatchDefinition<T> definition, Func<T, Task> body)
         where T : class, IBatch
     {
         ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(body);
         var index = Array.IndexOf(_batches, definition);
-        if (index < 0)
-        {
-            throw new TransientStateException(
+        return index < 0
+            ? throw new TransientStateException(
                 $"The subscription did not register batch {definition.Name}. Pass the definition to SubscribeAsync."
-            );
-        }
-
-        // Enter the mark here, outside an async method, so that it reaches the caller's flow.
-        var mark = LeaseMark.Enter(definition);
-        return LeaseAsync<T>((uint)index, mark);
+            )
+            : RunBodyAsync(definition, (uint)index, body);
     }
 
-    private async Task<BatchLease<T>> LeaseAsync<T>(uint index, LeaseMark mark)
+    /// <summary>Holds the lease and the mark of <paramref name="definition"/> while <paramref name="body"/> runs.</summary>
+    /// <remarks>
+    /// The mark enters the flow of this async method, so the body sees it and the caller does not. The lease
+    /// ends in the <see langword="finally"/> of its <see langword="using"/>, so it cannot outlive the body.
+    /// </remarks>
+    private async Task RunBodyAsync<T>(BatchDefinition<T> definition, uint index, Func<T, Task> body)
         where T : class, IBatch
     {
-        try
-        {
-            var native = await NativeErrors.RunAsync(() => _native.Batch(index)).ConfigureAwait(false);
-            return new BatchLease<T>(native, mark);
-        }
-        catch
-        {
-            mark.Release();
-            throw;
-        }
+        using var mark = LeaseMark.Enter(definition);
+        using var lease = await NativeErrors.RunAsync(() => _native.Batch(index)).ConfigureAwait(false);
+        var cell =
+            lease.Object()
+            ?? throw new TransientStateException(
+                $"The handler call ended before the body of batch {definition.Name} ran."
+            );
+        await body(((BatchCell<T>)cell).Value).ConfigureAwait(false);
     }
 
     private JsonSerializerOptions JsonOptions =>

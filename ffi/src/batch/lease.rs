@@ -1,4 +1,4 @@
-//! The lease of the attempt's batch object for one C# scope.
+//! The lease of the attempt's batch object for one C# body.
 
 use std::any::Any;
 use std::sync::Arc;
@@ -9,8 +9,8 @@ use prosody::batch::erased::ErasedLease;
 use super::{BatchObject, CsBatch};
 use crate::error::FfiError;
 
-/// The lease of the attempt's object of one batch definition. C# holds it for
-/// one `await using` scope.
+/// The lease of the attempt's object of one batch definition. C# holds it while
+/// one `BatchAsync` body runs.
 ///
 /// While the lease lives, a commit, the end of the attempt, and a second lease
 /// of the same definition wait for it. The lease ends when C# disposes it, or

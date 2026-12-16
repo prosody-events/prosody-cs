@@ -3,32 +3,28 @@ using Prosody.State;
 namespace Prosody.Batches;
 
 /// <summary>
-/// The leases that the current async flow holds, as a chain of marks in an <see cref="AsyncLocal{T}"/>.
+/// The batch bodies that the current async flow runs inside, as a chain of marks in an
+/// <see cref="AsyncLocal{T}"/>.
 /// </summary>
 /// <remarks>
 /// <para>
-/// A commit inside the scope of a lease waits for that lease, and so does a second lease of the same
-/// definition. Neither wait ends. Prosody cannot detect this for the C# library, so the context checks the
-/// marks first and refuses such a call at once with a <see cref="TransientStateException"/>.
+/// A commit inside a batch body waits for that body, and so does a second body of the same definition.
+/// Neither wait ends. Prosody cannot detect this for the C# library, so the context checks the marks first
+/// and refuses such a call at once with a <see cref="TransientStateException"/>.
 /// </para>
 /// <para>
-/// The mark enters the caller's flow only when a synchronous method sets it. Call <see cref="Enter"/> and
-/// <see cref="Release"/> outside any <see langword="async"/> method of the library. A released mark stays
-/// in the chain until a later <see cref="Enter"/> or <see cref="Release"/> skips it, and every check skips it.
-/// </para>
-/// <para>
-/// An async helper method that calls <c>BatchAsync</c> keeps the mark in its own flow, so the helper's caller
-/// has no mark. A check against the live leases of the handler call cannot close this gap: it would also
-/// refuse the concurrent leases of a handler that adds items in parallel.
+/// Enter a mark inside the async method that runs the body. The body and each flow that it starts then
+/// see the mark, and the caller does not. A flow that the body starts can outlive the body, so
+/// <see cref="Dispose"/> ends the mark, and every check skips an ended mark.
 /// </para>
 /// </remarks>
-internal sealed class LeaseMark
+internal sealed class LeaseMark : IDisposable
 {
     private static readonly AsyncLocal<LeaseMark?> Current = new();
 
     private readonly BatchDefinition _definition;
     private readonly LeaseMark? _parent;
-    private volatile bool _released;
+    private volatile bool _ended;
 
     private LeaseMark(BatchDefinition definition, LeaseMark? parent)
     {
@@ -36,8 +32,8 @@ internal sealed class LeaseMark
         _parent = parent;
     }
 
-    /// <summary>Marks a lease of <paramref name="definition"/> in the current flow.</summary>
-    /// <exception cref="TransientStateException">The flow already holds a lease of the definition.</exception>
+    /// <summary>Marks a body of <paramref name="definition"/> in the current flow.</summary>
+    /// <exception cref="TransientStateException">The flow already runs inside a body of the definition.</exception>
     internal static LeaseMark Enter(BatchDefinition definition)
     {
         var held = Live(Current.Value);
@@ -46,7 +42,7 @@ internal sealed class LeaseMark
             if (ReferenceEquals(mark._definition, definition))
             {
                 throw new TransientStateException(
-                    $"A lease of batch {definition.Name} ran inside a lease of the same batch, so it would wait forever. Dispose each lease before the next lease of the same batch."
+                    $"BatchAsync for batch {definition.Name} ran inside the body of the same batch, so it would wait forever. Call it after the body."
                 );
             }
         }
@@ -56,31 +52,24 @@ internal sealed class LeaseMark
         return entered;
     }
 
-    /// <summary>Refuses a commit while the current flow holds a lease.</summary>
-    /// <exception cref="TransientStateException">The flow holds a lease.</exception>
+    /// <summary>Refuses a commit while the current flow runs inside a batch body.</summary>
+    /// <exception cref="TransientStateException">The flow runs inside a batch body.</exception>
     internal static void CheckCommit()
     {
         if (Live(Current.Value) is { } mark)
         {
             throw new TransientStateException(
-                $"A commit ran inside the lease of batch {mark._definition.Name}, so it would wait forever. Dispose the lease before the commit."
+                $"A commit ran inside the body of batch {mark._definition.Name}, so it would wait forever. Commit after the body."
             );
         }
     }
 
     /// <summary>Ends the mark. A repeated call does nothing.</summary>
-    internal void Release()
-    {
-        _released = true;
-        if (ReferenceEquals(Current.Value, this))
-        {
-            Current.Value = Live(_parent);
-        }
-    }
+    public void Dispose() => _ended = true;
 
     private static LeaseMark? Live(LeaseMark? mark)
     {
-        while (mark is { _released: true })
+        while (mark is { _ended: true })
         {
             mark = mark._parent;
         }

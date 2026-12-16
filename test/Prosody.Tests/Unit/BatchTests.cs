@@ -9,7 +9,7 @@ using Prosody.Tests.TestHelpers;
 namespace Prosody.Tests.Unit;
 
 /// <summary>
-/// Tests the batch definitions, the bridge of batch methods, and the lease guard. None of them needs a broker.
+/// Tests the batch definitions, the bridge of batch methods, and the body guard. None of them needs a broker.
 /// </summary>
 public sealed class BatchTests
 {
@@ -149,7 +149,7 @@ public sealed class BatchTests
     }
 
     [Fact]
-    public async Task LeaseMarkRefusesReentryAndCommitUntilReleased()
+    public async Task LeaseMarkRefusesReentryAndCommitUntilEnded()
     {
         var rows = Batch.Define(() => new PlainBatch());
         var other = Batch.Define(() => new FullBatch());
@@ -159,33 +159,33 @@ public sealed class BatchTests
         await Task.Yield();
         var reentry = Assert.Throws<TransientStateException>(() => LeaseMark.Enter(rows));
         Assert.Throws<TransientStateException>(LeaseMark.CheckCommit);
-        inner.Release();
+        inner.Dispose();
         Assert.Throws<TransientStateException>(LeaseMark.CheckCommit);
-        outer.Release();
+        outer.Dispose();
         LeaseMark.CheckCommit();
-        LeaseMark.Enter(rows).Release();
+        LeaseMark.Enter(rows).Dispose();
 
         Assert.Contains(nameof(PlainBatch), reentry.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task ReleasedMarkInAnotherFlowDoesNotBlock()
+    public async Task EndedMarkInAnotherFlowDoesNotBlock()
     {
         var rows = Batch.Define(() => new PlainBatch());
         var mark = LeaseMark.Enter(rows);
 
-        // The released mark stays current in this flow. Every check skips it.
-        await Task.Run(mark.Release, TestContext.Current.CancellationToken);
+        // The ended mark stays current in this flow. Every check skips it.
+        await Task.Run(mark.Dispose, TestContext.Current.CancellationToken);
 
         LeaseMark.CheckCommit();
-        LeaseMark.Enter(rows).Release();
+        LeaseMark.Enter(rows).Dispose();
     }
 
     [Fact]
     public async Task UnregisteredDefinitionIsTransient()
     {
         var error = await Assert.ThrowsAsync<TransientStateException>(() =>
-            new ProsodyContext().BatchAsync(Batch.Define(() => new PlainBatch()))
+            new ProsodyContext().BatchAsync(Batch.Define(() => new PlainBatch()), _ => Task.CompletedTask)
         );
 
         Assert.Contains(nameof(PlainBatch), error.Message, StringComparison.Ordinal);

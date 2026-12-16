@@ -49,7 +49,7 @@ public sealed partial class ProsodyClient
     /// <typeparam name="TPayload">The message payload type.</typeparam>
     /// <param name="handler">The event handler to process messages and timers.</param>
     /// <param name="batches">
-    /// The batch definitions that the handler uses, at most 8. A handler leases their objects with
+    /// The batch definitions that the handler uses, at most 8. A handler uses their objects with
     /// <see cref="ProsodyContext.BatchAsync{T}"/>.
     /// </param>
     /// <remarks>
@@ -115,7 +115,7 @@ public sealed partial class ProsodyClient
     /// Bypasses the reflection-based <c>PermanentErrorAttribute</c> lookup entirely.
     /// </param>
     /// <param name="batches">
-    /// The batch definitions that the handler uses, at most 8. A handler leases their objects with
+    /// The batch definitions that the handler uses, at most 8. A handler uses their objects with
     /// <see cref="ProsodyContext.BatchAsync{T}"/>.
     /// </param>
     /// <remarks>

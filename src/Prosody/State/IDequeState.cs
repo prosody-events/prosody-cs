@@ -138,7 +138,7 @@ public interface IDequeState<T> : IAsyncEnumerable<T>
     /// <see cref="StoreOutcome.NoOp"/> when nothing was buffered.
     /// </returns>
     /// <exception cref="TransientStateException">
-    /// The call runs inside the scope of a <see cref="Batches.BatchLease{T}"/>. Dispose the lease first.
+    /// The call runs inside the body of <c>ProsodyContext.BatchAsync</c>. Commit after the body.
     /// </exception>
     Task<StoreOutcome> CommitAsync(CancellationToken cancellationToken = default);
 

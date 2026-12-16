@@ -853,7 +853,7 @@ accept a second call for the same message, as for any retry. A `CommitAsync` che
 again.
 
 A batch object holds the work of one key for another system, such as rows to insert. Define it once, register it with
-`SubscribeAsync`, and lease it in the handler. The calls of a run share the object, and Prosody flushes it once at the
+`SubscribeAsync`, and use it in the handler. The calls of a run share the object, and Prosody flushes it once at the
 end of the attempt:
 
 ```csharp
@@ -873,16 +873,15 @@ var rows = Batch.Define(() => new OrderRows(database), new BatchOptions { MaxSiz
 await client.SubscribeAsync(new OrderHandler(rows), rows);
 
 // In OrderHandler.OnMessageAsync:
-await using (var lease = await prosodyContext.BatchAsync(rows))
+await prosodyContext.BatchAsync(rows, batch =>
 {
-    lease.Value.Rows.Add(message.Payload!);
-}
+    batch.Rows.Add(message.Payload!);
+    return Task.CompletedTask;
+});
 ```
 
-Hold a lease only for the work that adds to the object. While it lives, a commit and a second lease of the same batch
-wait for it, so Prosody refuses both at once with a `TransientStateException`. Call `BatchAsync` in the method that
-disposes the lease: Prosody cannot see a lease that an async helper method returns. `lease.Value` throws
-`ObjectDisposedException` after the lease ends.
+Use the object only in the body, and keep the body short. A commit and a second `BatchAsync` of the same batch wait for
+the body, so inside the body Prosody refuses both at once with a `TransientStateException`.
 
 `BatchOptions` sets the limits: `MaxSize` (needs `ISized`), `MaxMessages`, and `MaxWait` (needs `IMerge<T>`, which
 flushes the objects of several keys together). Implement `IPreFlush`, `IPostFlush`, and `IAbort` to add those steps. Use
@@ -1567,7 +1566,7 @@ Keyed-state binding:
 
 Batches, held sends, and checkpoints (see [Key Runs and Batches](#key-runs-and-batches)):
 
-- `Task<BatchLease<T>> BatchAsync<T>(BatchDefinition<T> definition)`: Lease the attempt's batch object. Dispose the lease with `await using`.
+- `Task BatchAsync<T>(BatchDefinition<T> definition, Func<T, Task> body)`: Run `body` with the attempt's batch object.
 - `void Send<T>(string topic, string key, T payload)`: Hold a send until the attempt succeeds. Overloads take `JsonTypeInfo<T>` and `SendOptions`, as `SendAsync` does.
 - `void Excise(string topic, string key)`: Hold an excise record until the attempt succeeds.
 - `Task CommitAsync()`: Flush the held records and batch objects, and save keyed state.

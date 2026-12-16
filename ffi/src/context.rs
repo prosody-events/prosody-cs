@@ -78,8 +78,8 @@ pub struct Context {
     leases: Mutex<Option<SmallVec<[Weak<BatchLease>; INLINE_LEASES]>>>,
 }
 
-/// Ends the leases of a handler call when the call ends. A lease that the
-/// handler does not dispose otherwise blocks the commit of its attempt.
+/// Ends the leases of a handler call when the call ends. A C# body that
+/// outlives its handler call otherwise blocks the commit of its attempt.
 pub(crate) struct CallScope(Arc<Context>);
 
 #[expect(

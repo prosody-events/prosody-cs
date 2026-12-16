@@ -8,7 +8,7 @@ using Prosody.Tests.TestHelpers;
 namespace Prosody.Tests.Unit;
 
 /// <summary>
-/// Runs batch leases, held sends, and commits through the in-process mock cluster. No broker is needed.
+/// Runs batch bodies, held sends, and commits through the in-process mock cluster. No broker is needed.
 /// </summary>
 public sealed class BatchRoundTripTests
 {
@@ -17,7 +17,7 @@ public sealed class BatchRoundTripTests
     private static readonly ValueStateDefinition<int> Count = StateDefinition.Value<int>("batch-round-trip-count");
 
     [Fact]
-    public async Task HandlerLeasesFlushesHoldsAndCommits()
+    public async Task HandlerBatchesFlushesHoldsAndCommits()
     {
         var input = TopicGenerator.GenerateTopicName();
         var output = TopicGenerator.GenerateTopicName();
@@ -38,13 +38,18 @@ public sealed class BatchRoundTripTests
                         return;
                     }
 
-                    await using (var lease = await context.BatchAsync(rows))
-                    {
-                        lease.Value.Items.Add(message.Payload.GetString()!);
-                        refusals.Send(await RefusalAsync(() => context.BatchAsync(rows)));
-                        refusals.Send(await RefusalAsync(context.CommitAsync));
-                        refusals.Send(await RefusalAsync(() => context.State(Count).CommitAsync(cancellationToken)));
-                    }
+                    await context.BatchAsync(
+                        rows,
+                        async batch =>
+                        {
+                            batch.Items.Add(message.Payload.GetString()!);
+                            refusals.Send(await RefusalAsync(() => context.BatchAsync(rows, _ => Task.CompletedTask)));
+                            refusals.Send(await RefusalAsync(context.CommitAsync));
+                            refusals.Send(
+                                await RefusalAsync(() => context.State(Count).CommitAsync(cancellationToken))
+                            );
+                        }
+                    );
 
                     context.Send(output, message.Key, message.Payload.GetString() + "-held");
                     await context.CommitAsync();
@@ -72,22 +77,31 @@ public sealed class BatchRoundTripTests
     }
 
     [Fact]
-    public async Task UndisposedLeaseEndsWithTheHandlerCall()
+    public async Task UnfinishedBodyEndsWithTheHandlerCall()
     {
         var input = TopicGenerator.GenerateTopicName();
         var flushed = new MessageChannel<string[]>();
         var rows = Batch.Define(() => new Rows(flushed));
-        List<BatchLease<Rows>> undisposed = [];
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? body = null;
 
         await using var client = await CreateClientAsync(input);
         await client.SubscribeAsync(
             new LambdaHandler<JsonElement>(
                 async (context, message, _) =>
                 {
-                    // The list keeps the lease reachable, so no finalizer ends it.
-                    var lease = await context.BatchAsync(rows);
-                    lease.Value.Items.Add(message.Payload.GetString()!);
-                    undisposed.Add(lease);
+                    // The handler returns while the body still runs.
+                    body = context.BatchAsync(
+                        rows,
+                        async batch =>
+                        {
+                            batch.Items.Add(message.Payload.GetString()!);
+                            started.SetResult();
+                            await finish.Task;
+                        }
+                    );
+                    await started.Task;
                 }
             ),
             rows
@@ -96,16 +110,11 @@ public sealed class BatchRoundTripTests
         await client.SendAsync(input, "key-1", "first", TestContext.Current.CancellationToken);
 
         var batch = await flushed.ReceiveAsync(Deadline, TestContext.Current.CancellationToken);
-        var ended = Assert.Single(undisposed);
-        var endedValue = Record.Exception(() => ended.Value);
+        finish.SetResult();
+        await body!.WaitAsync(Deadline, TestContext.Current.CancellationToken);
         await client.UnsubscribeAsync();
-        await ended.DisposeAsync();
 
-        Assert.Multiple(
-            () => Assert.Equal(["first"], batch),
-            () => Assert.IsType<ObjectDisposedException>(endedValue),
-            () => Assert.Throws<ObjectDisposedException>(() => ended.Value)
-        );
+        Assert.Equal(["first"], batch);
     }
 
     private static Task<ProsodyClient> CreateClientAsync(params string[] topics) =>

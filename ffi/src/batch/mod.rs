@@ -6,7 +6,7 @@
 //! put these handles behind the erased batch interface of Prosody.
 //!
 //! - This module: the foreign traits, the records, and the erased adapters.
-//! - `lease`: the lease of the attempt's object for one C# scope.
+//! - `lease`: the lease of the attempt's object for one C# body.
 
 mod lease;
 
