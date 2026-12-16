@@ -34,7 +34,7 @@ internal sealed class MessageValueState<TPayload> : IValueState<Message<TPayload
         StateInterop.RunAsync(carrier => _handle.Clear(carrier), cancellationToken);
 
     public Task<StoreOutcome> CommitAsync(CancellationToken cancellationToken = default) =>
-        StateInterop.RunOutcomeAsync(_handle.Commit, cancellationToken);
+        StateInterop.CommitAsync(_handle.Commit, cancellationToken);
 
     public Task<StoreOutcome> RollbackAsync(CancellationToken cancellationToken = default) =>
         StateInterop.RunOutcomeAsync(_handle.Rollback, cancellationToken);

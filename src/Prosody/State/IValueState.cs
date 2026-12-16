@@ -49,6 +49,9 @@ public interface IValueState<T>
     /// <see cref="StoreOutcome.Applied"/> when buffered operations were written, or
     /// <see cref="StoreOutcome.NoOp"/> when nothing was buffered.
     /// </returns>
+    /// <exception cref="TransientStateException">
+    /// The call runs inside the scope of a <see cref="Batches.BatchLease{T}"/>. Dispose the lease first.
+    /// </exception>
     Task<StoreOutcome> CommitAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Discards buffered uncommitted operations back to the last committed floor.</summary>

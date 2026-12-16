@@ -14,6 +14,8 @@ public sealed class BatchRoundTripTests
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(60);
 
+    private static readonly ValueStateDefinition<int> Count = StateDefinition.Value<int>("batch-round-trip-count");
+
     [Fact]
     public async Task HandlerLeasesFlushesHoldsAndCommits()
     {
@@ -22,12 +24,13 @@ public sealed class BatchRoundTripTests
         var flushed = new MessageChannel<string[]>();
         var forwarded = new MessageChannel<string>();
         var refusals = new MessageChannel<string>();
+        var outcomes = new MessageChannel<StoreOutcome>();
         var rows = Batch.Define(() => new Rows(flushed));
 
         await using var client = await CreateClientAsync(input, output);
         await client.SubscribeAsync(
             new LambdaHandler<JsonElement>(
-                async (context, message, _) =>
+                async (context, message, cancellationToken) =>
                 {
                     if (message.Topic == output)
                     {
@@ -40,10 +43,13 @@ public sealed class BatchRoundTripTests
                         lease.Value.Items.Add(message.Payload.GetString()!);
                         refusals.Send(await RefusalAsync(() => context.BatchAsync(rows)));
                         refusals.Send(await RefusalAsync(context.CommitAsync));
+                        refusals.Send(await RefusalAsync(() => context.State(Count).CommitAsync(cancellationToken)));
                     }
 
                     context.Send(output, message.Key, message.Payload.GetString() + "-held");
                     await context.CommitAsync();
+                    await context.State(Count).SetAsync(1, cancellationToken);
+                    outcomes.Send(await context.State(Count).CommitAsync(cancellationToken));
                 }
             ),
             rows
@@ -53,13 +59,15 @@ public sealed class BatchRoundTripTests
 
         var batch = await flushed.ReceiveAsync(Deadline, TestContext.Current.CancellationToken);
         var held = await forwarded.ReceiveAsync(Deadline, TestContext.Current.CancellationToken);
-        var refused = await refusals.ReceiveAsync(2, Deadline, TestContext.Current.CancellationToken);
+        var refused = await refusals.ReceiveAsync(3, Deadline, TestContext.Current.CancellationToken);
+        var outcome = await outcomes.ReceiveAsync(Deadline, TestContext.Current.CancellationToken);
         await client.UnsubscribeAsync();
 
         Assert.Multiple(
             () => Assert.Equal(["first"], batch),
             () => Assert.Equal("first-held", held),
-            () => Assert.All(refused, refusal => Assert.Equal(nameof(TransientStateException), refusal))
+            () => Assert.All(refused, refusal => Assert.Equal(nameof(TransientStateException), refusal)),
+            () => Assert.Equal(StoreOutcome.Applied, outcome)
         );
     }
 
@@ -109,6 +117,7 @@ public sealed class BatchRoundTripTests
                 GroupId = TopicGenerator.GenerateGroupId(),
                 SourceSystem = "batch-round-trip",
                 SubscribedTopics = topics,
+                StateCollections = [Count],
             }
         );
 

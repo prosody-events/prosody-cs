@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Prosody.Batches;
 using Prosody.Infrastructure;
 
 namespace Prosody.State;
@@ -33,6 +34,20 @@ internal static class StateInterop
     {
         cancellationToken.ThrowIfCancellationRequested();
         return await NativeErrors.RunAsync(() => operation(CreateCarrier())).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs one native commit and converts its outcome. A commit waits for the batch leases of the attempt, so
+    /// <see cref="LeaseMark.CheckCommit"/> refuses it inside a lease scope.
+    /// </summary>
+    /// <exception cref="TransientStateException">The call runs inside the scope of a batch lease.</exception>
+    internal static Task<StoreOutcome> CommitAsync(
+        Func<Dictionary<string, string>, Task<Native.StoreOutcome>> commit,
+        CancellationToken cancellationToken
+    )
+    {
+        LeaseMark.CheckCommit();
+        return RunOutcomeAsync(commit, cancellationToken);
     }
 
     /// <summary>Runs one native commit or rollback and converts its outcome.</summary>
