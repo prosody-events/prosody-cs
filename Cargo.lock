@@ -2296,6 +2296,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "prosody",
  "rustfs-mimalloc",
+ "smallvec",
  "thiserror",
  "tokio",
  "tokio-util",

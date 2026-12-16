@@ -10,12 +10,12 @@
 //! - Propagate OpenTelemetry tracing context across service boundaries
 
 use std::collections::HashMap;
-use std::mem;
 use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
 use opentelemetry::propagation::TextMapCompositePropagator;
 use parking_lot::Mutex;
+use smallvec::SmallVec;
 use tracing::{Instrument, info_span};
 
 use prosody::batch::erased::ErasedHandle;
@@ -35,6 +35,11 @@ use crate::set::SetStateHandle;
 use crate::state::with_parent;
 use crate::types::EventMetadata;
 use crate::value::{JsonValueStateHandle, MessageValueStateHandle};
+
+/// The leases that a handler call holds at once without a heap allocation.
+/// A subscription has at most 8 batch definitions, and each definition has
+/// one live lease at a time.
+const INLINE_LEASES: usize = 8;
 
 /// The demand that one handler call serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -68,8 +73,9 @@ pub struct Context {
     /// The handles of the subscription's batch definitions, in order.
     batches: Arc<[ErasedHandle]>,
     /// The leases of this handler call. Each new lease prunes the leases
-    /// that C# freed, and the end of the call releases the rest.
-    leases: Mutex<Vec<Weak<BatchLease>>>,
+    /// that C# freed. The end of the call releases the rest and sets `None`,
+    /// so a lease that Prosody grants after the end does not outlive it.
+    leases: Mutex<Option<SmallVec<[Weak<BatchLease>; INLINE_LEASES]>>>,
 }
 
 /// Ends the leases of a handler call when the call ends. A lease that the
@@ -95,7 +101,7 @@ impl Context {
             propagator,
             demand: demand.into(),
             batches,
-            leases: Mutex::default(),
+            leases: Mutex::new(Some(SmallVec::new())),
         }
     }
 
@@ -305,8 +311,9 @@ impl Context {
     /// # Errors
     ///
     /// Returns [`FfiError::InvalidArgument`] for an index outside the
-    /// subscription, and a state error with the category that Prosody gives
-    /// any other failure.
+    /// subscription, [`FfiError::TransientState`] after the handler call
+    /// ends, and a state error with the category that Prosody gives any
+    /// other failure.
     pub async fn batch(self: Arc<Self>, index: u32) -> Result<Arc<BatchLease>, FfiError> {
         run(async move {
             let handle = self.batches.get(index as usize).ok_or_else(|| {
@@ -315,6 +322,9 @@ impl Context {
             let lease = BatchLease::new(self.inner.batch(handle).await?)?;
 
             let mut leases = self.leases.lock();
+            let leases = leases.as_mut().ok_or_else(|| {
+                FfiError::TransientState("the handler call ended before the batch lease".to_owned())
+            })?;
             leases.retain(|held| held.strong_count() > 0);
             leases.push(Arc::downgrade(&lease));
             Ok(lease)
@@ -425,9 +435,10 @@ impl Context {
 
 impl Drop for CallScope {
     fn drop(&mut self) {
-        let leases = mem::take(&mut *self.0.leases.lock());
+        let leases = self.0.leases.lock().take();
         leases
             .iter()
+            .flatten()
             .filter_map(Weak::upgrade)
             .for_each(|lease| lease.release());
     }
