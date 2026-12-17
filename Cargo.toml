@@ -12,7 +12,7 @@ parking_lot = "0.12"
 prosody = { version = "0.10", features = [
   "libz-static",
 ] }
-rustfs-mimalloc = "0.7.3"
+rustfs-mimalloc = "0.8.0"
 smallvec = "1.16"
 thiserror = "2.0"
 tokio = { version = "1.54", features = ["rt-multi-thread", "sync"] }
