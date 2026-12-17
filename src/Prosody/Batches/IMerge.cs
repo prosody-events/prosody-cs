@@ -2,7 +2,9 @@ namespace Prosody.Batches;
 
 /// <summary>
 /// A batch object that can flush together with the objects of other keys. A definition with
-/// <see cref="BatchOptions.MaxWait"/> needs it.
+/// <see cref="BatchOptions.MaxWait"/> needs it. Without <see cref="BatchOptions.MaxWait"/>, Prosody never calls
+/// <see cref="Merge"/>. A group flushes a new object from the factory, so <see cref="IBatch.FlushAsync"/> must get
+/// all its work through <see cref="Merge"/>.
 /// </summary>
 /// <typeparam name="TSelf">The type that implements the interface.</typeparam>
 /// <remarks>
