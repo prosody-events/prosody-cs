@@ -21,12 +21,13 @@ public static class Batch
         where T : class, IBatch
     {
         ArgumentNullException.ThrowIfNull(create);
-        return new(() => Task.FromResult(create()), BatchInterfaces.Of<T>(typeof(T)), options);
+        return Define(() => Task.FromResult(create()), options);
     }
 
     /// <summary>
     /// Defines a batch whose objects <paramref name="factory"/> makes, with I/O if it needs it, such as a
-    /// database transaction. Prosody checks the methods of each object that the factory makes.
+    /// database transaction. Prosody reads the methods of the batch from the interfaces that
+    /// <typeparamref name="T"/> implements, and checks each object that the factory makes.
     /// </summary>
     /// <typeparam name="T">The type of the batch objects.</typeparam>
     /// <param name="factory">
@@ -39,6 +40,6 @@ public static class Batch
         where T : class, IBatch
     {
         ArgumentNullException.ThrowIfNull(factory);
-        return new(factory, methods: null, options);
+        return new(factory, BatchInterfaces.Of<T>(typeof(T)), options);
     }
 }

@@ -106,7 +106,7 @@ public sealed partial class ProsodyContext
     /// <exception cref="StateException">The commit failed. The subclass gives the category.</exception>
     public Task CommitAsync()
     {
-        LeaseMark.CheckCommit();
+        BatchScope.CheckCommit();
         var carrier = StateInterop.CreateCarrier();
         return NativeErrors.RunAsync(() => _native.Commit(carrier));
     }
@@ -153,15 +153,15 @@ public sealed partial class ProsodyContext
             : RunBodyAsync(definition, (uint)index, body);
     }
 
-    /// <summary>Holds the lease and the mark of <paramref name="definition"/> while <paramref name="body"/> runs.</summary>
+    /// <summary>Holds the lease and the scope of <paramref name="definition"/> while <paramref name="body"/> runs.</summary>
     /// <remarks>
-    /// The mark enters the flow of this async method, so the body sees it and the caller does not. The lease
+    /// The scope enters the flow of this async method, so the body sees it and the caller does not. The lease
     /// ends in the <see langword="finally"/> of its <see langword="using"/>, so it cannot outlive the body.
     /// </remarks>
     private async Task RunBodyAsync<T>(BatchDefinition<T> definition, uint index, Func<T, Task> body)
         where T : class, IBatch
     {
-        using var mark = LeaseMark.Enter(definition);
+        using var scope = BatchScope.Enter(definition);
         using var lease = await NativeErrors.RunAsync(() => _native.Batch(index)).ConfigureAwait(false);
         var cell =
             lease.Object()

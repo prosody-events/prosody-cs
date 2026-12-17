@@ -6,9 +6,7 @@ public sealed record BatchOptions
     /// <summary>
     /// Gets the longest time that an object waits to flush together with the objects of other keys.
     /// The objects need <see cref="IMerge{TSelf}"/>. <see langword="null"/> flushes each object alone.
-    /// With <c>Batch.Define&lt;T&gt;(Func&lt;T&gt;)</c>, a <c>T</c> without <see cref="IMerge{TSelf}"/> makes
-    /// <c>SubscribeAsync</c> fail. With <c>Batch.Define&lt;T&gt;(Func&lt;Task&lt;T&gt;&gt;)</c>, an object without
-    /// it fails its event as transient, and Prosody retries the event until you fix the factory.
+    /// A <c>T</c> without <see cref="IMerge{TSelf}"/> makes <c>SubscribeAsync</c> fail.
     /// </summary>
     public TimeSpan? MaxWait { get; init; }
 

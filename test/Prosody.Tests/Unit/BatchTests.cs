@@ -60,7 +60,7 @@ public sealed class BatchTests
         );
 
     [Fact]
-    public void ClassDefinitionReadsTheMethodsFromTheInterfaces()
+    public void BothOverloadsReadTheMethodsFromTheInterfaces()
     {
         var full = Batch.Define(() => new FullBatch()).ToNative().Class;
         var plain = Batch.Define(() => new PlainBatch()).ToNative().Class;
@@ -69,7 +69,7 @@ public sealed class BatchTests
         Assert.Multiple(
             () => Assert.Equal(Enum.GetValues<Native.BatchMethod>(), full),
             () => Assert.Equal([], plain),
-            () => Assert.Null(made)
+            () => Assert.Equal(full, made)
         );
     }
 
@@ -149,36 +149,36 @@ public sealed class BatchTests
     }
 
     [Fact]
-    public async Task LeaseMarkRefusesReentryAndCommitUntilEnded()
+    public async Task BatchScopeRefusesReentryAndCommitUntilEnded()
     {
         var rows = Batch.Define(() => new PlainBatch());
         var other = Batch.Define(() => new FullBatch());
 
-        var outer = LeaseMark.Enter(rows);
-        var inner = LeaseMark.Enter(other);
+        var outer = BatchScope.Enter(rows);
+        var inner = BatchScope.Enter(other);
         await Task.Yield();
-        var reentry = Assert.Throws<TransientStateException>(() => LeaseMark.Enter(rows));
-        Assert.Throws<TransientStateException>(LeaseMark.CheckCommit);
+        var reentry = Assert.Throws<TransientStateException>(() => BatchScope.Enter(rows));
+        Assert.Throws<TransientStateException>(BatchScope.CheckCommit);
         inner.Dispose();
-        Assert.Throws<TransientStateException>(LeaseMark.CheckCommit);
+        Assert.Throws<TransientStateException>(BatchScope.CheckCommit);
         outer.Dispose();
-        LeaseMark.CheckCommit();
-        LeaseMark.Enter(rows).Dispose();
+        BatchScope.CheckCommit();
+        BatchScope.Enter(rows).Dispose();
 
         Assert.Contains(nameof(PlainBatch), reentry.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task EndedMarkInAnotherFlowDoesNotBlock()
+    public async Task EndedScopeInAnotherFlowDoesNotBlock()
     {
         var rows = Batch.Define(() => new PlainBatch());
-        var mark = LeaseMark.Enter(rows);
+        var scope = BatchScope.Enter(rows);
 
-        // The ended mark stays current in this flow. Every check skips it.
-        await Task.Run(mark.Dispose, TestContext.Current.CancellationToken);
+        // The ended scope stays current in this flow. Every check skips it.
+        await Task.Run(scope.Dispose, TestContext.Current.CancellationToken);
 
-        LeaseMark.CheckCommit();
-        LeaseMark.Enter(rows).Dispose();
+        BatchScope.CheckCommit();
+        BatchScope.Enter(rows).Dispose();
     }
 
     [Fact]

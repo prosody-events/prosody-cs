@@ -992,9 +992,7 @@ var rows = Batch.Define(
 );
 ```
 
-With `Batch.Define<T>(Func<T>)`, a `MaxWait` on a `T` without `IMerge<T>` makes `SubscribeAsync` fail at once, and the
-error names the missing method. With `Batch.Define<T>(Func<Task<T>>)`, an object without `IMerge<T>` makes its event
-fail as transient. Prosody logs an error and retries the event until you fix the factory.
+A `MaxWait` on a `T` without `IMerge<T>` makes `SubscribeAsync` fail at once, and the error names the missing method.
 
 No group goes past `MaxSize` or `MaxMessages`. An object at a limit flushes alone. `MaxWait` must not be above the flush
 budget: a quarter of the smaller of `Timeout` and `StallThreshold` minus `Timeout`. With the default settings it is 15

@@ -38,7 +38,7 @@ internal static class StateInterop
 
     /// <summary>
     /// Runs one native commit and converts its outcome. A commit waits for the batch bodies of the attempt,
-    /// so <see cref="LeaseMark.CheckCommit"/> refuses it inside a body.
+    /// so <see cref="BatchScope.CheckCommit"/> refuses it inside a body.
     /// </summary>
     /// <exception cref="TransientStateException">The call runs inside a batch body.</exception>
     internal static Task<StoreOutcome> CommitAsync(
@@ -46,7 +46,7 @@ internal static class StateInterop
         CancellationToken cancellationToken
     )
     {
-        LeaseMark.CheckCommit();
+        BatchScope.CheckCommit();
         return RunOutcomeAsync(commit, cancellationToken);
     }
 
