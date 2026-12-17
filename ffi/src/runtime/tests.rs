@@ -95,7 +95,7 @@ fn handler_runs_on_workers() -> Result<()> {
     let name = block_on(async {
         let client = Arc::new(ProsodyClient::new(options).await?);
         Arc::clone(&client)
-            .subscribe(Arc::new(ThreadRecorder { names }))
+            .subscribe(Arc::new(ThreadRecorder { names }), Vec::new())
             .await?;
         Arc::clone(&client)
             .send(

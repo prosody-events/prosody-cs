@@ -65,6 +65,10 @@ pub(super) fn build_scheduler_config(options: &ClientOptions) -> SchedulerConfig
         builder.max_concurrency(max_concurrency as usize);
     }
 
+    if let Some(max_run_length) = options.max_run_length {
+        builder.max_run_length(Some(max_run_length as usize));
+    }
+
     if let Some(failure_weight) = options.scheduler_failure_weight {
         builder.failure_weight(failure_weight);
     }

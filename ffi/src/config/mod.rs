@@ -49,7 +49,8 @@ impl From<SpanRelation> for ProsodySpanRelation {
 /// Creates a producer configuration builder from client options.
 ///
 /// Configures Kafka producer settings including bootstrap servers, mock mode,
-/// source system identifier, send timeout, and the idempotence cache size.
+/// source system identifier, send timeout, and the idle limit of broker
+/// connections.
 #[must_use]
 pub fn build_producer_config(options: &ClientOptions) -> ProducerConfigurationBuilder {
     let mut builder = ProducerConfigurationBuilder::default();
@@ -70,8 +71,8 @@ pub fn build_producer_config(options: &ClientOptions) -> ProducerConfigurationBu
         builder.send_timeout(Some(timeout));
     }
 
-    if let Some(size) = options.idempotence_cache_size {
-        builder.idempotence_cache_size(size as usize);
+    if let Some(idle) = options.kafka_connections_max_idle {
+        builder.connections_max_idle(Some(idle));
     }
 
     builder
@@ -92,9 +93,8 @@ pub fn build_producer_config(options: &ClientOptions) -> ProducerConfigurationBu
 /// # Errors
 ///
 /// Returns [`FfiError::InvalidOperation`] if a byte size option cannot be
-/// parsed, and [`FfiError::LoaderConfig`] if the Kafka loader tuning
-/// derived from `loader_cache_size`, `loader_seek_timeout`, or
-/// `loader_discard_threshold` fails validation.
+/// parsed, and [`FfiError::LoaderConfig`] if the Kafka loader tuning fails
+/// validation.
 fn build_consumer_config(
     options: &ClientOptions,
 ) -> Result<ConsumerConfigurationBuilder, FfiError> {
@@ -122,6 +122,10 @@ fn build_consumer_config(
 
     if let Some(allowed_events) = &options.allowed_events {
         builder.allowed_events(allowed_events.clone());
+    }
+
+    if let Some(idle) = options.kafka_connections_max_idle {
+        builder.connections_max_idle(Some(idle));
     }
 
     if let Some(max_uncommitted) = options.max_uncommitted {
@@ -179,6 +183,7 @@ fn build_consumer_config(
     // The loader tuning is consumer-wide. Attach it only when the caller sets
     // a loader option, so the default keeps its environment fallbacks.
     if options.loader_cache_size.is_some()
+        || options.loader_cassandra_ttl.is_some()
         || options.loader_seek_timeout.is_some()
         || options.loader_discard_threshold.is_some()
     {
@@ -186,6 +191,10 @@ fn build_consumer_config(
 
         if let Some(cache_size) = options.loader_cache_size {
             loader.cache_size(cache_size as usize);
+        }
+
+        if let Some(ttl) = options.loader_cassandra_ttl {
+            loader.cassandra_ttl(ttl);
         }
 
         if let Some(seek_timeout) = options.loader_seek_timeout {

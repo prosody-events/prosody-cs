@@ -66,7 +66,7 @@ pub enum ConsumerState {
 /// parse the JSON.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct EventMetadata {
-    /// Stable identifier for the event, used by producer idempotence dedup.
+    /// Stable identifier for the event. Prosody makes the record id from it.
     #[uniffi(default = None)]
     pub event_id: Option<String>,
 

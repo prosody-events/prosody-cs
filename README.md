@@ -10,7 +10,8 @@ strategies, and integrated OpenTelemetry support for distributed tracing.
 - **Kafka Producer**: Idempotent delivery with configurable retries
 - **Timer System**: Persistent scheduled execution backed by Cassandra or in-memory store
 - **Keyed State**: Per-key persistent state (value/map/deque) with transactional, at-least-once semantics
-- **Quality of Service**: Fair scheduling limits concurrency and prevents failures from starving fresh traffic. Pipeline mode adds deferred retry and monopolization detection
+- **Key Runs and Batch Objects**: Process the queued messages of a busy key as one run, and collect the writes of many messages to another system in batch objects that Prosody flushes for you
+- **Quality of Service**: Fair scheduling limits concurrency and prevents failures from starving fresh traffic. Pipeline mode adds deferred retry and optional monopolization detection
 - **Distributed Tracing**: OpenTelemetry integration for tracing message flow across services
 - **Error Monitoring**: Optional Sentry integration for automatic handler exception reporting
 - **Backpressure**: Stops reading a partition when handlers fall behind, and bounds fetched and decoded records
@@ -119,7 +120,7 @@ Prosody enables efficient, parallel processing of Kafka messages while maintaini
 ## Quality of Service
 
 All modes use **fair scheduling** to limit concurrency and distribute execution time. Pipeline mode adds **deferred
-retry** and **monopolization detection**.
+retry** and optional **monopolization detection**.
 
 ### Fair Scheduling (All Modes)
 
@@ -163,7 +164,9 @@ partition, applying backpressure upstream.
 
 ### Monopolization Detection (Pipeline Mode)
 
-Rejects keys that consume too much execution time.
+Rejects keys that consume too much execution time. Detection is off by default. It defers a key that has a steady
+backlog, but runs process such a key fastest. Turn detection on only when one slow key must not hold the slots of its
+partition.
 
 The middleware tracks per-key execution time in 5-minute rolling windows. Keys exceeding 90% of window time are rejected
 with a transient error, routing them through defer.
@@ -175,7 +178,7 @@ await using var client = await ProsodyClientBuilder.Create()
     .WithSubscribedTopics("my-topic")
     .Configure(options =>
     {
-        options.MonopolizationEnabled = true;                     // Enable detection (default: true)
+        options.MonopolizationEnabled = true;                     // Enable detection (default: false)
         options.MonopolizationThreshold = 0.9;                    // Reject keys using >90% of window
         options.MonopolizationWindow = TimeSpan.FromMinutes(5);   // 5-minute window
     })
@@ -199,7 +202,8 @@ await using var client = await ProsodyClientBuilder.Create()
 ```
 
 When a handler times out, `prosodyContext.ShouldCancel` becomes `true` and the `CancellationToken` is cancelled. The handler
-should exit promptly. If not specified, timeout defaults to 80% of `StallThreshold`.
+should exit promptly. If not specified, timeout defaults to 80% of `StallThreshold`. A `Timeout` that is not below
+`StallThreshold` stops the consumer from starting.
 
 ## Configuration
 
@@ -460,10 +464,16 @@ This prevents endless loops where a service consumes its own produced messages.
 
 ## Message Deduplication
 
-Prosody uses the JSON payload's `id` field to detect duplicate messages. For a consumer group and idempotence version,
-messages with the same ID, key, topic, and partition share a deduplication record. Other messages can arrive between duplicates.
-Prosody skips a duplicate while its record remains in the cache or persistent store. Deduplication is best-effort;
-handlers must remain idempotent.
+Prosody uses the identity of each message to detect duplicate messages. The identity is the `record-id` header. A
+message without the header uses the JSON payload's `id` field, or its Kafka offset without one.
+
+Every record that Prosody sends carries a `record-id` header: the payload's `id` field, or else an identity that Prosody
+makes. You never supply it. A consumer on Prosody 0.10.0 or later uses it to skip a copy of a record that it already
+processed.
+
+For a consumer group and idempotence version, messages with the same identity, key, topic, and partition share a
+deduplication record. Other messages can arrive between duplicates. Prosody skips a duplicate while its record remains
+in the cache or persistent store. Deduplication is best-effort; handlers must remain idempotent.
 
 ```csharp
 // Messages with IDs are deduplicated per key
@@ -491,8 +501,8 @@ the same process. For cross-restart deduplication, a Cassandra-backed persistent
 configured.
 
 Deduplication is always active. `IdempotenceCacheSize` must be greater than `0`; a value of `0` (via either the
-option or `PROSODY_IDEMPOTENCE_CACHE_SIZE=0`) is rejected when the client is built. The same value sizes the producer
-idempotence cache, which skips a send whose event ID the client already sent. The cache capacity can be tuned:
+option or `PROSODY_IDEMPOTENCE_CACHE_SIZE=0`) is rejected when the client is built. The value sizes only the consumer
+deduplication cache. The cache capacity can be tuned:
 
 ```csharp
 await using var client = await ProsodyClientBuilder.Create()
@@ -834,6 +844,197 @@ Map, set, and deque readers return `IAsyncEnumerable<T>`. They fetch data in chu
 The default cache window is five seconds. Set `readCache: StateReadCache.For(ttl)` to select a different window. Use `StateReadCache.Disabled` to bypass the cache.
 
 To stop publication, deploy the definition with `published: false`. Keep the definition registered during that deployment. Keep the subsystem configured during that deployment.
+
+## Key Runs and Batch Objects
+
+### Key runs
+
+While your handler processes a message, later messages with the same key wait in a queue. Prosody can process these
+queued messages together as one key run. It still calls your handler once for each message, in order. Each call reads
+the keyed-state changes of the calls before it. Prosody saves the keyed state and marks the messages done once for the
+whole run, so a key with a backlog clears it faster.
+
+Runs are on by default. `MaxRunLength` (or `WithMaxRunLength`) sets the most messages in one run, from 1 to 512. The
+value 1 turns runs off. The default is half of `MaxUncommitted`, which is 32 with the default settings. If you set
+`MaxRunLength`, `MaxUncommitted` must be at least two times that value, or the consumer does not start.
+
+A run takes only the messages that already wait. An excise record joins a run as a message does. A run ends before a
+timer, after a call that brings a batch object to its limit, and before a call that could take the run past half of the
+handler timeout.
+
+When the first message of a run fails, Prosody processes each message of the run again, alone. When a later message
+fails, the messages before it still complete: Prosody saves their keyed state, sends their held records, and marks them
+done. The failed message then processes alone, and your mode handles its failure as usual. The messages after it start a
+new run.
+
+Prosody cannot remove the work of one message from a batch object. So if the failed message used a batch object, the
+messages before it do not complete at once. Prosody processes them again as a shorter run, with new batch objects. A
+shutdown or a terminal error stops the whole run, and its messages process again later. So your handler must accept a
+second call for the same message, as it must for any retry. A `CommitAsync()` inside such a message can apply again.
+
+### Batch objects
+
+A batch object collects the writes that your handler makes to another system, so that the system gets them in one
+request. Examples are bulk index lines, the rows of one multi-row insert, and one open database transaction. Define a
+batch from a class or a factory, register it when you subscribe, and use the object in your handler:
+
+```csharp
+using Prosody.Batches;
+
+sealed class OrderRows(Database database) : IBatch, ISized
+{
+    public List<Order> Rows { get; } = [];
+    public int Count => Rows.Count;
+
+    // A retry can flush the same rows again, so write them idempotently.
+    public Task FlushAsync(CancellationToken cancellationToken) =>
+        database.UpsertAsync(Rows, cancellationToken);
+}
+
+var rows = Batch.Define(() => new OrderRows(database), new BatchOptions { MaxSize = 500 });
+await client.SubscribeAsync(new OrderHandler(rows), rows);
+
+// In OrderHandler.OnMessageAsync:
+await prosodyContext.BatchAsync(rows, batch =>
+{
+    batch.Rows.Add(message.Payload!);
+    return Task.CompletedTask;
+});
+```
+
+The factory makes an object at the first access in an attempt, and later accesses in that attempt get the same object.
+An attempt is one try at a message, a timer, or a key run. The calls of a run share the object. A retry is a new
+attempt, so it gets a new object.
+
+Prosody flushes each object once in an attempt that succeeds. Usually the flush runs after your handler calls, before
+Prosody saves the keyed state and marks the message done. A `CommitAsync()` flushes the current object earlier, and the
+next access gets a new object. With `MaxWait`, Prosody can instead flush the objects of several keys as one group
+object. See [Group flushes](#group-flushes).
+
+Make `FlushAsync` idempotent. A retry, a redelivery, or a failed group can make Prosody flush the same work again. Take
+the ids of the work from the messages.
+
+Use the object only inside the body of `BatchAsync`, and keep the body short. A `CommitAsync()` and the end of the
+attempt wait for the body to end, and Prosody does not flush work that you add after it. So inside the body, Prosody
+refuses at once a `CommitAsync()` of the context, a `CommitAsync()` of a keyed-state handle, and a second `BatchAsync`
+of the same batch. Each one throws a `TransientStateException`. The refusal fails the attempt only if your handler lets
+the exception out. The check also covers each async method that the body calls.
+
+Pass the same definition instance to `SubscribeAsync` and to `BatchAsync`. Use `Batch.Define<T>(Func<Task<T>>)` for a
+factory that needs I/O, such as a database transaction. Prosody awaits each call of the factory to its end, so give the
+factory a timeout of its own. Do not use the handler context inside a batch method.
+
+### Batch methods and limits
+
+A batch type implements `IBatch`. It can implement more interfaces to add steps:
+
+- `IBatch.FlushAsync` (required) makes the work durable.
+- `IPreFlush.PreFlushAsync` makes the work ready for a second phase. Prosody ends a successful attempt in two phases.
+  The first phase prepares the keyed-state changes, runs each `PreFlushAsync`, runs each other `FlushAsync`, and sends
+  the held records, all at the same time. The second phase runs only when every first-phase step succeeded. It calls
+  `FlushAsync` of each object that ran `PreFlushAsync`. This is not an atomic commit: one second-phase flush can fail
+  after another succeeded. Use `IPreFlush` only for a first step that expires by itself, such as a payment authorization
+  or a hold with a time limit.
+- `IPostFlush.PostFlushAsync` runs after Prosody saves the keyed state and marks the message done, for each object that
+  flushed. It is best effort: Prosody logs its error and changes nothing else.
+- `IAbort.AbortAsync` releases the work of a failed attempt. Prosody calls it at most once, for each object whose flush
+  did not succeed. An object that flushed gets no `AbortAsync`, also when the attempt then fails. A failed flush can
+  have succeeded in part, so do not undo work that the other system committed. It is best effort, as `PostFlushAsync`
+  is.
+- `ISized.Count` returns the size of the work, in your own unit, such as rows or bytes. `MaxSize` needs it. Prosody
+  reads it after each call of a run, so keep it fast and free of I/O. A `Count` that throws or is negative counts the
+  object as full.
+- `IMerge<T>.Merge` adds the work of another object to this object. `MaxWait` needs it. See
+  [Group flushes](#group-flushes).
+
+An exception from a batch method fails the attempt by its category, as an exception from a handler does. An exception
+that implements `IPermanentError` fails permanently. Every other exception is transient. The flush time does not count
+toward the handler timeout. Prosody cancels a `FlushAsync` or `PreFlushAsync` that runs too long: at the end of the
+handler timeout, or at the flush budget after the flushes start, whichever is later. The cancellation fires the
+`CancellationToken` of the method. [Group flushes](#group-flushes) defines the flush budget.
+
+`BatchOptions` sets the limits:
+
+- `MaxSize`: the largest size of one object, as `ISized.Count` reports it. A run ends after the call that brings the
+  object to this size or above. The object then flushes at the end of the attempt, alone.
+- `MaxMessages`: the most messages in one object. A run ends after the call that brings the object to this count. A new
+  object after a `CommitAsync()` counts from zero.
+
+A subscription takes at most 8 batch definitions. A limit of 0, or a type without an interface that its options need,
+makes `SubscribeAsync` fail.
+
+### Group flushes
+
+`IMerge<T>` alone changes nothing, because groups start only when the batch also sets `MaxWait`. Without `MaxWait`, the
+object of each key flushes alone, and Prosody never calls `Merge`. With `MaxWait`, an attempt can wait up to that time
+before its flush, so that the attempts of other keys can join its group. For a group of two or more keys, Prosody calls
+the factory once more and merges the object of each key into that group object. Prosody then flushes the group object
+once, not the object that your handler wrote to. So `FlushAsync` must get all its work through `Merge`, never from
+another field of a key's object, such as a connection or a transaction that it holds.
+
+A group of one key flushes its own object. If the group fails, each key gets its own object back and flushes it alone. A
+group failure never fails another key. A retry after a failure and a `CommitAsync()` never join a group.
+`PostFlushAsync` runs on the object of each key, not on the group object.
+
+`Merge` must copy the work of the other object into this object, and change only this object, as `List<T>.AddRange`
+does. The group object must flush the same work, under the same ids, as its keys would flush alone:
+
+```csharp
+sealed class OrderRows(Database database) : IBatch, ISized, IMerge<OrderRows>
+{
+    // Rows, Count, and FlushAsync as above.
+    public void Merge(OrderRows other) => Rows.AddRange(other.Rows);
+}
+
+var rows = Batch.Define(
+    () => new OrderRows(database),
+    new BatchOptions { MaxSize = 500, MaxWait = TimeSpan.FromMilliseconds(50) }
+);
+```
+
+A `MaxWait` on a `T` without `IMerge<T>` makes `SubscribeAsync` fail at once, and the error names the missing method.
+
+No group goes past `MaxSize` or `MaxMessages`. An object at a limit flushes alone. `MaxWait` must not be above the flush
+budget: a quarter of the smaller of `Timeout` and `StallThreshold` minus `Timeout`. With the default settings it is 15
+seconds. A `MaxWait` also needs `MaxConcurrency` and `MaxUncommitted` of at least 4. Otherwise `SubscribeAsync` fails.
+
+A factory that takes a connection from a pool must leave one free connection beyond what the waiting keys hold.
+Otherwise the group factory waits until the flush budget ends, and each key flushes alone. In mock mode
+(`WithMock(true)`), every group fails on purpose: Prosody runs the merges and then flushes each key's object alone, so
+your tests check both paths.
+
+### Held sends and CommitAsync
+
+`prosodyContext.Send` and `prosodyContext.Excise` hold a record. Prosody sends the held records at the next
+`CommitAsync()`, or after your handler returns successfully. If your handler fails, Prosody drops the records that it
+still holds. A send through the client with `SendAsync` goes out at once, as before.
+
+Prosody sends the held records at the same time as it flushes the batch objects. If a flush fails, some records can
+already be out, and the retry sends them again. A held record keeps the same identity on each try, so a Prosody consumer
+skips the copy. A held send uses the `id` property of the payload as its identity, as `SendAsync` does.
+
+`CommitAsync()` makes the work of the attempt so far durable while your handler runs. It sends the held records, flushes
+the batch objects, and saves the keyed state. A later failure does not undo it. The retry calls your handler again from
+the start, and it reads the saved keyed state. So write the handler to give the same result when it runs again: for
+example, set a value instead of adding to it. Prosody still marks the message done only at the end of the attempt.
+
+In a run, a `CommitAsync()` in one message also completes the messages before it, so a later failure does not process
+them again. A `CommitAsync()` of a keyed-state handle flushes the same work, but it completes no earlier message.
+
+Prosody also holds the answer to a request message, and sends it with the held records, at least once. In a run, the
+answer leaves at the end of the run or at a `CommitAsync()`, so a requester can wait longer.
+
+```csharp
+public async Task OnMessageAsync(ProsodyContext prosodyContext, Message<Order> message, CancellationToken cancellationToken)
+{
+    prosodyContext.Send("orders-accepted", message.Key, new OrderAccepted(message.Payload!.Id));
+    await prosodyContext.CommitAsync(); // The record is out now, even if a later step fails.
+    await NotifyWarehouseAsync(message.Payload, cancellationToken);
+}
+```
+
+Await all work that uses the context before your handler returns. A `BatchAsync`, a held send, a `CommitAsync()`, and a
+keyed-state handle fail after the handler call returns.
 
 ## OpenTelemetry Tracing
 
@@ -1294,6 +1495,9 @@ using Prosody;
 // Initialize admin client
 using var admin = new AdminClient("localhost:9092");
 
+// Or close idle broker connections after 230 seconds
+using var idleAdmin = new AdminClient(["localhost:9092"], kafkaConnectionsMaxIdle: TimeSpan.FromSeconds(230));
+
 // Create a topic for testing
 await admin.CreateTopicAsync(
     name: "test-topic",
@@ -1321,6 +1525,7 @@ await admin.DeleteTopicAsync("test-topic");
 The `AdminClient` constructor accepts:
 
 - `bootstrapServers` (params string[]): Kafka bootstrap servers (required)
+- `kafkaConnectionsMaxIdle` (TimeSpan?): Close a broker connection after this long without traffic (optional, 62 seconds or more). Without it, `PROSODY_KAFKA_CONNECTIONS_MAX_IDLE` applies.
 
 Or via environment variable:
 
@@ -1395,6 +1600,7 @@ Fluent builder for configuring and creating a ProsodyClient. All `With*` methods
 - `ForLowLatency(string failureTopic)`: Select low-latency mode and its failure topic.
 - `ForBestEffort()`: Select best-effort mode.
 - `WithMaxConcurrency(uint maxConcurrency)`: Set max concurrent messages
+- `WithMaxRunLength(uint maxRunLength)`: Set the most messages of one key in a run
 - `WithMaxRetries(uint maxRetries)`: Set max retry attempts
 - `WithFailureTopic(string topic)`: Set dead letter topic
 - `WithProbePort(ushort port)`: Set health check probe port
@@ -1426,10 +1632,10 @@ Fluent builder for configuring and creating a ProsodyClient. All `With*` methods
 - `Task<IReadOnlyDictionary<string, Outcome<TResponse>>> RequestAsync<TPayload, TResponse>(..., JsonTypeInfo<TPayload>, JsonTypeInfo<TResponse>, IReadOnlyList<string> subsystems, TimeSpan timeout, SendOptions options, ...)`: Override event metadata during a trim-safe request.
 - `Task<IReadOnlyDictionary<string, Outcome<TResponse>>> RequestExciseAsync<TResponse>(...)`: Return one excise outcome for each subsystem.
 - `Task<IReadOnlyDictionary<string, Outcome<TResponse>>> RequestExciseAsync<TResponse>(..., JsonTypeInfo<TResponse>, ...)`: Return excise outcomes in trimmed applications.
-- `Task SubscribeAsync<T>(IProsodyHandler<T> handler)`: Start event processing with a typed payload handler.
-- `Task SubscribeAsync<T>(IProsodyHandler<T> handler, IPermanentErrorClassifier classifier)`: Classify errors without reflection. Use this overload in trimmed applications.
-- `Task SubscribeAsync<TPayload, TResponse>(IProsodyRequestHandler<TPayload, TResponse> handler)`: Subscribe with typed request responses.
-- `Task SubscribeAsync<TPayload, TResponse>(IProsodyRequestHandler<TPayload, TResponse> handler, IPermanentErrorClassifier classifier)`: Use explicit request-handler error classification.
+- `Task SubscribeAsync<T>(IProsodyHandler<T> handler, params BatchDefinition[] batches)`: Start event processing with a typed payload handler and its batch definitions.
+- `Task SubscribeAsync<T>(IProsodyHandler<T> handler, IPermanentErrorClassifier classifier, params BatchDefinition[] batches)`: Classify errors without reflection. Use this overload in trimmed applications.
+- `Task SubscribeAsync<TPayload, TResponse>(IProsodyRequestHandler<TPayload, TResponse> handler, params BatchDefinition[] batches)`: Subscribe with typed request responses.
+- `Task SubscribeAsync<TPayload, TResponse>(IProsodyRequestHandler<TPayload, TResponse> handler, IPermanentErrorClassifier classifier, params BatchDefinition[] batches)`: Use explicit request-handler error classification.
 - `Task UnsubscribeAsync()`: Stop the consumer. You can subscribe again later.
 - `Task ShutdownAsync()`: Stop all client services. Concurrent and repeated calls await the same operation.
 - `void Dispose()`: Release resources immediately. It does not wait for shutdown. Use `ShutdownAsync` or `DisposeAsync` to stop client services.
@@ -1438,6 +1644,7 @@ Fluent builder for configuring and creating a ProsodyClient. All `With*` methods
 ### AdminClient
 
 - `AdminClient(params string[] bootstrapServers)`: Initialize a new AdminClient with the given configuration.
+- `AdminClient(string[] bootstrapServers, TimeSpan? kafkaConnectionsMaxIdle)`: Also close a broker connection after it is idle for that long.
 - `Task CreateTopicAsync(string name, ushort partitionCount, ushort replicationFactor, string? cleanupPolicy = null, TimeSpan? retention = null)`: Create a Kafka topic.
 - `Task DeleteTopicAsync(string name)`: Delete an existing Kafka topic.
 - `void Dispose()`: Dispose of admin client resources.
@@ -1488,6 +1695,13 @@ Keyed-state binding:
 
 - `State(definition)`: Bind a registered collection for the current attempt. Message definitions contain `Message<TPayload>`. An unregistered or mismatched definition throws `PermanentStateException`. See [Keyed State](#keyed-state-2).
 
+Batches, held sends, and commits (see [Key Runs and Batch Objects](#key-runs-and-batch-objects)):
+
+- `Task BatchAsync<T>(BatchDefinition<T> definition, Func<T, Task> body)`: Run `body` with the attempt's batch object.
+- `void Send<T>(string topic, string key, T payload)`: Hold a record until the next `CommitAsync()` or the end of the attempt. Overloads take `JsonTypeInfo<T>` and `SendOptions`, as `SendAsync` does.
+- `void Excise(string topic, string key)`: Hold an excise record until the next `CommitAsync()` or the end of the attempt.
+- `Task CommitAsync()`: Send the held records, flush the batch objects, and save the keyed state of the attempt so far.
+
 Timer scheduling methods:
 
 - `Task ScheduleAsync(DateTimeOffset time)`: Schedules a timer to fire at the specified time
@@ -1516,7 +1730,7 @@ Enum representing the consumer lifecycle state:
 
 Enum representing the operating mode:
 
-- `Pipeline`: Default mode, retry indefinitely with defer and monopolization detection
+- `Pipeline`: Default mode, retry indefinitely with defer and optional monopolization detection
 - `LowLatency`: Few retries then dead letter (requires FailureTopic)
 - `BestEffort`: Log failures, no retries
 

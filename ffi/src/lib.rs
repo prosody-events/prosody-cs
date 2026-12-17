@@ -31,6 +31,7 @@
 //! # Modules
 //!
 //! - [`admin`]: Admin client for Kafka topic management (create, delete)
+//! - [`batch`]: Batch objects and their leases
 //! - [`cancellation`]: Cancellation signaling for cooperative async
 //!   cancellation
 //! - [`client`]: Core [`ProsodyClient`] service implementation
@@ -59,6 +60,7 @@ use rustfs_mimalloc::MiMalloc;
 static GLOBAL: MiMalloc = MiMalloc;
 
 pub mod admin;
+pub mod batch;
 pub mod cancellation;
 pub mod client;
 pub mod config;
@@ -86,6 +88,10 @@ pub mod value;
 // ensure all public FFI types are visible for binding generation.
 
 pub use admin::AdminClient;
+pub use batch::{
+    BatchError, BatchFactory, BatchLease, BatchMethod, BatchObject, NativeBatch,
+    NativeBatchDefinition,
+};
 pub use cancellation::CancellationSignal;
 pub use client::ProsodyClient;
 pub use context::{Context, DemandType};

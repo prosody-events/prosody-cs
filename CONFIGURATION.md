@@ -84,6 +84,7 @@ await client.SendAsync(topic, key, order, typeInfo, cancellationToken);
 | `SubscribedTopics` / `PROSODY_SUBSCRIBED_TOPICS` | Topics to read from. A client that only reads published state needs no topics. | - |
 | `AllowedEvents` / `PROSODY_ALLOWED_EVENTS` | Only process events matching these prefixes | (all) |
 | `SourceSystem` / `PROSODY_SOURCE_SYSTEM` | Tag for outgoing messages (prevents reprocessing) | `<GroupId>` |
+| `KafkaConnectionsMaxIdle` / `PROSODY_KAFKA_CONNECTIONS_MAX_IDLE` | Close a broker connection after this long without traffic. The consumer, the producer, and the loader use it. Set it only when the network drops idle connections and you cannot tune the TCP keep-alive interval of the host, for example `230s` for a 350-second limit. Use 62s to about 24 days. | - |
 | `KafkaRack` / `PROSODY_KAFKA_RACK` | Availability zone of this process, sent to Kafka as `client.rack` so the consumer and loader fetch from a replica in the same zone. Or `PROSODY_KAFKA_RACK_FILE` to name a file that holds the value; the plain variable has priority; a blank file counts as unset. | - |
 | `Mock` / `PROSODY_MOCK` | Use in-memory Kafka for testing | false |
 | `Mode` / - | Processing mode: `Pipeline`, `LowLatency`, or `BestEffort` | `Pipeline` |
@@ -114,19 +115,20 @@ Set `Subsystem` to make this client answer requests. Without it, the client cons
 | Property / Environment Variable | Description | Default |
 |---|---|---|
 | `MaxConcurrency` / `PROSODY_MAX_CONCURRENCY` | Max messages being processed simultaneously | 32 |
-| `MaxUncommitted` / `PROSODY_MAX_UNCOMMITTED` | Max in-flight messages; at the limit, partitions stop reading, and their fetched records wait | 64 |
-| `Timeout` / `PROSODY_TIMEOUT` | Cancel handler if it runs longer than this | 80% of stall threshold |
+| `MaxUncommitted` / `PROSODY_MAX_UNCOMMITTED` | Max in-flight messages; at the limit, partitions stop reading, and their fetched records wait. At most 1,024, and at least two times a `MaxRunLength` that you set. | Largest of 64, 2 × `MaxConcurrency`, and 2 × `MaxRunLength`, at most 1,024 |
+| `MaxRunLength` / `PROSODY_MAX_RUN_LENGTH` | Most queued messages of one key that Prosody processes as one run (1 to 512). Prosody saves keyed state and marks the messages done once for the run. The value 1 turns runs off. See [Key runs](README.md#key-runs). | Half of `MaxUncommitted` (32 with the defaults) |
+| `Timeout` / `PROSODY_TIMEOUT` | Cancel handler if it runs longer than this; must be below `StallThreshold` | 80% of stall threshold |
 | `CommitInterval` / `PROSODY_COMMIT_INTERVAL` | How often to save progress to Kafka | 1s |
 | `PollInterval` / `PROSODY_POLL_INTERVAL` | How often to serve Kafka events, such as rebalances, and store the offsets of finished messages | 100ms |
 | `ShutdownTimeout` / `PROSODY_SHUTDOWN_TIMEOUT` | Shutdown budget; handlers complete freely before cancellation fires near the deadline | 30s |
-| `StallThreshold` / `PROSODY_STALL_THRESHOLD` | Report unhealthy if no progress for this long | 5m |
+| `StallThreshold` / `PROSODY_STALL_THRESHOLD` | Report unhealthy if no progress for this long (1ms to 24h) | 5m |
 | `ProbePort` / `PROSODY_PROBE_PORT` | HTTP port for health checks; use `0` or the environment value `none` to disable | 8000 |
 | `StatisticsInterval` / `PROSODY_STATISTICS_INTERVAL` | How often librdkafka reports client statistics | 5s |
 | `PartitionPrefetch` / `PROSODY_PARTITION_PREFETCH` | Bytes of fetched records that wait for each assigned partition; accepts sizes such as `128 KiB`. Fetched memory grows with the number of assigned partitions: about two times this value, plus one batch, for each partition. | 128 KiB |
 | `FetchMaxBytes` / `PROSODY_FETCH_MAX_BYTES` | Maximum bytes in one fetch response from one broker; accepts sizes such as `50 MiB`. | 50 MiB |
 | `FetchWait` / `PROSODY_FETCH_WAIT` | How long a broker can hold a fetch request when no new records are available. A shorter wait lowers the delay for a partition that is behind, but an idle consumer sends more fetch requests. | 500ms |
 | `FailureTopic` / `PROSODY_FAILURE_TOPIC` | Send unprocessable messages here (dead letter queue) | - |
-| `IdempotenceCacheSize` / `PROSODY_IDEMPOTENCE_CACHE_SIZE` | Capacity of the producer idempotence cache and of the consumer deduplication cache. Must be at least 1. | 8192 |
+| `IdempotenceCacheSize` / `PROSODY_IDEMPOTENCE_CACHE_SIZE` | Capacity of the consumer deduplication cache, which all partitions share. Must be at least 1. | 8192 |
 | `IdempotenceVersion` / `PROSODY_IDEMPOTENCE_VERSION` | Version string for cache-busting dedup hashes | 1 |
 | `IdempotenceTtl` / `PROSODY_IDEMPOTENCE_TTL` | TTL for dedup records in Cassandra (minimum 1 minute) | 7 days |
 | `SlabSize` / `PROSODY_SLAB_SIZE` | Timer storage granularity (rarely needs changing) | 1h |
@@ -158,7 +160,7 @@ Retry backoff applies in pipeline and low-latency modes. `MaxRetries` controls h
 | `DeferMaxDelay` / `PROSODY_DEFER_MAX_DELAY` | Never wait longer than this | 24h |
 | `DeferFailureThreshold` / `PROSODY_DEFER_FAILURE_THRESHOLD` | Disable deferral when failure rate exceeds this | 0.9 |
 | `DeferFailureWindow` / `PROSODY_DEFER_FAILURE_WINDOW` | Measure failure rate over this time window | 5m |
-| `DeferStoreCacheSize` / `PROSODY_DEFER_STORE_CACHE_SIZE` | Maximum deferred store cache entries per Cassandra defer store | 8192 |
+| `DeferStoreCacheSize` / `PROSODY_DEFER_STORE_CACHE_SIZE` | Capacity of each of the two defer caches of a consumer (deferred messages and deferred timers), which all partitions share. Raise it for many partitions. | 8192 |
 
 ## Kafka Message Loader (All Modes)
 
@@ -167,6 +169,7 @@ The shared loader resolves Kafka messages for deferral and keyed state:
 | Property / Environment Variable | Description | Default |
 |---|---|---|
 | `LoaderCacheSize` / `PROSODY_LOADER_CACHE_SIZE` | Maximum messages retained by the shared Kafka loader | 1024 |
+| `LoaderCassandraTtl` / `PROSODY_LOADER_CASSANDRA_TTL` | How long the Cassandra cache of the loader keeps a message (1 minute to 20 years) | 7d |
 | `LoaderSeekTimeout` / `PROSODY_LOADER_SEEK_TIMEOUT` | Timeout for Kafka loader seek operations | 30s |
 | `LoaderDiscardThreshold` / `PROSODY_LOADER_DISCARD_THRESHOLD` | Sequential-read distance before the loader seeks | 100 |
 
@@ -174,7 +177,7 @@ The shared loader resolves Kafka messages for deferral and keyed state:
 
 | Property / Environment Variable | Description | Default |
 |---|---|---|
-| `MonopolizationEnabled` / `PROSODY_MONOPOLIZATION_ENABLED` | Enable hot key protection | true |
+| `MonopolizationEnabled` / `PROSODY_MONOPOLIZATION_ENABLED` | Enable hot key protection. Detection defers a key with a steady backlog, which runs process fastest. | false |
 | `MonopolizationThreshold` / `PROSODY_MONOPOLIZATION_THRESHOLD` | Max handler time as fraction of window | 0.9 |
 | `MonopolizationWindow` / `PROSODY_MONOPOLIZATION_WINDOW` | Measurement window | 5m |
 | `MonopolizationCacheSize` / `PROSODY_MONOPOLIZATION_CACHE_SIZE` | Max distinct keys to track | 8192 |
@@ -211,7 +214,7 @@ Persistent storage for timers, deferral, deduplication, and keyed state. It is n
 | `CassandraPassword` / `PROSODY_CASSANDRA_PASSWORD` | Password | - |
 | `CassandraDatacenter` / `PROSODY_CASSANDRA_DATACENTER` | Prefer this datacenter for queries | - |
 | `CassandraRack` / `PROSODY_CASSANDRA_RACK` | Prefer this rack for queries. Or `PROSODY_CASSANDRA_RACK_FILE` to name a file that holds the value; the plain variable has priority; a blank file counts as unset. | - |
-| `CassandraRetention` / `PROSODY_CASSANDRA_RETENTION` | Delete data older than this | 1y |
+| `CassandraRetention` / `PROSODY_CASSANDRA_RETENTION` | Delete data older than this; at least 1 minute | 1y |
 
 ## Keyed State
 
@@ -226,7 +229,7 @@ variable applies, then the default.
 | `StateCollections` / - | Collections to register before subscribe; duplicate names are rejected. Programmatic only (not IConfiguration-bindable). | (none) |
 | `StateCacheDir` / `PROSODY_STATE_CACHE_DIR` | Directory that holds the local keyed-state caches. Each consumer opens its cache in a new subdirectory and deletes it when the consumer is released, so clients can share the directory. Set a mounted path in production. | `<temp>/prosody/keyed-state` |
 | `StateOwnedCacheSize` / `PROSODY_STATE_OWNED_CACHE_SIZE` | Capacity of the owning keyed-state cache; accepts sizes such as `64 MiB` or `500 MB`. | storage-engine default |
-| `StateMemtableSize` / `PROSODY_STATE_MEMTABLE_SIZE` | Bytes of in-memory writes the local keyed-state cache holds for each assigned partition before it flushes them to disk; memory use scales with the number of assigned partitions. | storage-engine default of 64 MiB |
+| `StateMemtableSize` / `PROSODY_STATE_MEMTABLE_SIZE` | Memory budget for the in-memory writes of all assigned partitions together. Each new partition gets an equal share, at most 64 MiB, and flushes to disk at its share. Memory use can exceed the budget after the number of assigned partitions grows. Must be at least 8 MiB. Accepts sizes such as `256 MiB`. | 192 MiB |
 | `StateReadCacheSize` / `PROSODY_STATE_READ_CACHE_SIZE` | Capacity of the published-state read cache; accepts sizes such as `1 MiB`. | `StateOwnedCacheSize` or `PROSODY_STATE_OWNED_CACHE_SIZE` when set; otherwise 1 MiB |
 | `StateReadCache` / `PROSODY_STATE_READ_CACHE_TTL` | Default published-read cache policy. Use `StateReadCache.For(ttl)`, `StateReadCache.Disabled`, or the environment value `none`. | 5s |
 | `Subsystem` / `PROSODY_SUBSYSTEM` | Subsystem name used to advertise JSON and set collections whose definitions set `published: true`. | (none) |

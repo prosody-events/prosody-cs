@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Prosody.Batches;
 using Prosody.Errors;
 using Prosody.Infrastructure;
 using Prosody.State;
@@ -6,29 +7,33 @@ using Prosody.State;
 namespace Prosody.Messaging;
 
 /// <summary>
-/// Event context for scheduling timers, checking cancellation, and binding keyed-state collections.
-/// All times are in UTC.
+/// Event context for scheduling timers, checking cancellation, binding keyed-state collections, holding
+/// sends, and leasing batch objects. All times are in UTC.
 /// </summary>
-public sealed class ProsodyContext
+public sealed partial class ProsodyContext
 {
     private readonly Native.Context _native;
     private readonly JsonSerializerOptions? _jsonOptions;
     private readonly IReadOnlySet<StateDefinition>? _stateDefinitions;
     private readonly Dictionary<StateDefinition, object>? _stateHandles;
+    private readonly BatchDefinition[] _batches = [];
 
     internal ProsodyContext(
         Native.Context native,
         JsonSerializerOptions jsonOptions,
-        IReadOnlySet<StateDefinition> stateDefinitions
+        IReadOnlySet<StateDefinition> stateDefinitions,
+        BatchDefinition[] batches
     )
     {
         ArgumentNullException.ThrowIfNull(native);
         ArgumentNullException.ThrowIfNull(jsonOptions);
         ArgumentNullException.ThrowIfNull(stateDefinitions);
+        ArgumentNullException.ThrowIfNull(batches);
         _native = native;
         _jsonOptions = jsonOptions;
         _stateDefinitions = stateDefinitions;
         _stateHandles = [];
+        _batches = batches;
     }
 
     /// <summary>Creates a stub context for unit tests that do not invoke any context methods.</summary>

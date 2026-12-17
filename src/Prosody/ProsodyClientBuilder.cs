@@ -138,8 +138,10 @@ public sealed class ProsodyClientBuilder
     /// <returns>This builder for chaining.</returns>
     /// <remarks>
     /// <para>
-    /// Pipeline mode retries failed messages indefinitely with deferral and monopolization detection.
-    /// This is the recommended mode for production workloads where message loss is unacceptable.
+    /// Pipeline mode retries failed messages indefinitely with deferral. This is the recommended mode for
+    /// production workloads where message loss is unacceptable. It leaves monopolization detection off,
+    /// because detection defers the hot keys that runs process fastest. Turn it on with
+    /// <c>Configure(o =&gt; o.MonopolizationEnabled = true)</c>.
     /// </para>
     /// <para>
     /// Individual settings can be overridden after calling this method.
@@ -149,7 +151,6 @@ public sealed class ProsodyClientBuilder
     {
         _options.Mode = ClientMode.Pipeline;
         _options.DeferEnabled = true;
-        _options.MonopolizationEnabled = true;
         return this;
     }
 
@@ -208,6 +209,17 @@ public sealed class ProsodyClientBuilder
     public ProsodyClientBuilder WithMaxConcurrency(uint maxConcurrency)
     {
         _options.MaxConcurrency = maxConcurrency;
+        return this;
+    }
+
+    /// <summary>
+    /// Sets the most queued messages of one key that Prosody processes as one run.
+    /// </summary>
+    /// <param name="maxRunLength">Most messages in one run, from 1 to 512. The value 1 turns runs off.</param>
+    /// <returns>This builder for chaining.</returns>
+    public ProsodyClientBuilder WithMaxRunLength(uint maxRunLength)
+    {
+        _options.MaxRunLength = maxRunLength;
         return this;
     }
 

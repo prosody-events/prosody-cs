@@ -70,7 +70,15 @@ pub struct ClientOptions {
     #[uniffi(default = None)]
     pub max_uncommitted: Option<u32>,
 
-    /// Capacity of the idempotence and deduplication caches.
+    /// Most queued messages of one key that Prosody processes as one run.
+    #[uniffi(default = None)]
+    pub max_run_length: Option<u32>,
+
+    /// Idle time after which a Kafka client closes a broker connection.
+    #[uniffi(default = None)]
+    pub kafka_connections_max_idle: Option<Duration>,
+
+    /// Capacity of the consumer deduplication cache.
     #[uniffi(default = None)]
     pub idempotence_cache_size: Option<u32>,
 
@@ -180,6 +188,10 @@ pub struct ClientOptions {
     #[uniffi(default = None)]
     pub loader_cache_size: Option<u32>,
 
+    /// How long the Cassandra tier of the loader keeps a message.
+    #[uniffi(default = None)]
+    pub loader_cassandra_ttl: Option<Duration>,
+
     /// Timeout for Kafka loader seek operations.
     #[uniffi(default = None)]
     pub loader_seek_timeout: Option<Duration>,
@@ -281,7 +293,8 @@ pub struct ClientOptions {
     #[uniffi(default = None)]
     pub state_owned_cache_size: Option<String>,
 
-    /// In-memory write bytes for each partition before a flush to disk.
+    /// In-memory write bytes for all assigned partitions before a flush to
+    /// disk.
     #[uniffi(default = None)]
     pub state_memtable_size: Option<String>,
 
