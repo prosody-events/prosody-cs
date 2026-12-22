@@ -101,6 +101,49 @@ public sealed class EventHandlerBridgeCancellationTests
     }
 
     [Fact]
+    public async Task InvokeHandlerWaitsForRunningCancellation()
+    {
+        var cancel = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var callbackRelease = new ManualResetEventSlim();
+
+        // Continuations run inline, so an invocation that does not wait completes inside SetResult.
+        var finish = new TaskCompletionSource();
+
+        var invocation = EventHandlerBridge.InvokeHandlerAsync(
+            async token =>
+            {
+                token.Register(() =>
+                {
+                    callbackStarted.SetResult();
+                    callbackRelease.Wait();
+                });
+                await finish.Task.ConfigureAwait(false);
+                return EventHandlerBridge.JsonNull;
+            },
+            static _ => false,
+            () => cancel.Task,
+            EmptyCarrier,
+            EventHandlerBridge.OnMessageActivityName
+        );
+
+        cancel.SetResult();
+        await callbackStarted.Task;
+
+        // A pool thread has no synchronization context, which inline continuations require.
+        await Task.Run(finish.SetResult, TestContext.Current.CancellationToken);
+        var returnedEarly = invocation.IsCompleted;
+
+        callbackRelease.Set();
+        var result = await invocation;
+
+        Assert.Multiple(
+            () => Assert.False(returnedEarly, "The invocation returned while the cancellation still ran"),
+            () => Assert.Equal(NativeResultCode.Success, result.Code)
+        );
+    }
+
+    [Fact]
     public async Task BridgeCancellationDoesNotCancelCtsWhenHandlerCompletesFirst()
     {
         using var cts = new CancellationTokenSource();

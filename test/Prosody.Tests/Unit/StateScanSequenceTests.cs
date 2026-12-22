@@ -178,6 +178,24 @@ public sealed class StateScanSequenceTests
     }
 
     [Fact]
+    public async Task DisposeQueuedBehindExhaustingMoveNext_ClosesOnce()
+    {
+        var cursor = new FakeStateCursor<byte[]> { PullRelease = new TaskCompletionSource() };
+        var sequence = Sequence(() => cursor, Decode, CancellationToken.None);
+        var enumerator = sequence.GetAsyncEnumerator(TestContext.Current.CancellationToken);
+
+        var move = enumerator.MoveNextAsync().AsTask();
+        await cursor.PullStarted.Task;
+        var dispose = enumerator.DisposeAsync().AsTask();
+
+        cursor.PullRelease.SetResult();
+        var moved = await move;
+        await dispose;
+
+        Assert.Multiple(() => Assert.False(moved), () => Assert.Equal(1, cursor.CloseCalls));
+    }
+
+    [Fact]
     public async Task PullError_ClosesBestEffort_WrapsToStateError_Unmasked()
     {
         var cursor = new FakeStateCursor<byte[]> { PullError = () => new Native.FfiException.TransientState("boom") };
