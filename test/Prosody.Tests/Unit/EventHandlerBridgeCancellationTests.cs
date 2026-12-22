@@ -100,7 +100,7 @@ public sealed class EventHandlerBridgeCancellationTests
         Assert.Equal(NativeResultCode.TransientError, result.Code);
     }
 
-    [Fact]
+    [Fact(Timeout = 10_000)]
     public async Task InvokeHandlerWaitsForRunningCancellation()
     {
         var cancel = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -116,7 +116,7 @@ public sealed class EventHandlerBridgeCancellationTests
                 token.Register(() =>
                 {
                     callbackStarted.SetResult();
-                    callbackRelease.Wait();
+                    callbackRelease.Wait(TestContext.Current.CancellationToken);
                 });
                 await finish.Task.ConfigureAwait(false);
                 return EventHandlerBridge.JsonNull;

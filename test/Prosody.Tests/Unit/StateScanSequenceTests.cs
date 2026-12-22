@@ -151,7 +151,7 @@ public sealed class StateScanSequenceTests
         );
     }
 
-    [Fact]
+    [Fact(Timeout = 10_000)]
     public async Task MoveNextDuringActiveTransform_WaitsForBufferedEntry()
     {
         var transformStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -164,7 +164,7 @@ public sealed class StateScanSequenceTests
             if (value == "a")
             {
                 transformStarted.SetResult();
-                transformRelease.Wait();
+                transformRelease.Wait(TestContext.Current.CancellationToken);
             }
 
             return value;
@@ -217,7 +217,7 @@ public sealed class StateScanSequenceTests
         );
     }
 
-    [Fact]
+    [Fact(Timeout = 10_000)]
     public async Task DisposeQueuedBehindExhaustingMoveNext_ClosesOnce()
     {
         var cursor = new FakeStateCursor<byte[]> { PullRelease = new TaskCompletionSource() };
