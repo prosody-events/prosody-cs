@@ -152,6 +152,46 @@ public sealed class StateScanSequenceTests
     }
 
     [Fact]
+    public async Task MoveNextDuringActiveTransform_WaitsForBufferedEntry()
+    {
+        var transformStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var transformRelease = new ManualResetEventSlim();
+        var cursor = new FakeStateCursor<byte[]>(Chunk("a", "b"));
+
+        string BlockOnFirst(byte[] item)
+        {
+            var value = Decode(item);
+            if (value == "a")
+            {
+                transformStarted.SetResult();
+                transformRelease.Wait();
+            }
+
+            return value;
+        }
+
+        var sequence = Sequence(() => cursor, BlockOnFirst, CancellationToken.None);
+        var enumerator = sequence.GetAsyncEnumerator(TestContext.Current.CancellationToken);
+
+        var first = Task.Run(async () => await enumerator.MoveNextAsync());
+        await transformStarted.Task;
+
+        // The entry "b" is ready, so a move that skips the gate completes inside this call.
+        var second = enumerator.MoveNextAsync().AsTask();
+        var overtook = second.IsCompleted;
+
+        transformRelease.Set();
+        var moved = await Task.WhenAll(first, second);
+        await enumerator.DisposeAsync();
+
+        Assert.Multiple(
+            () => Assert.False(overtook, "The second move ran during the transform of the first"),
+            () => Assert.Equal([true, true], moved),
+            () => Assert.Equal("b", enumerator.Current)
+        );
+    }
+
+    [Fact]
     public async Task DisposeQueuedBehindActiveMoveNext_ClosesOnce_RepeatsSafely()
     {
         var cursor = new FakeStateCursor<byte[]>(Chunk("a")) { PullRelease = new TaskCompletionSource() };
