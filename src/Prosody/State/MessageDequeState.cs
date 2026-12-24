@@ -83,7 +83,7 @@ internal sealed class MessageDequeState<TPayload> : IDequeState<Message<TPayload
         EnumerateAsync(new PositionQuery(), cancellationToken).GetAsyncEnumerator(cancellationToken);
 
     public Task<StoreOutcome> CommitAsync(CancellationToken cancellationToken = default) =>
-        StateInterop.RunOutcomeAsync(_handle.Commit, cancellationToken);
+        StateInterop.CommitAsync(_handle.Commit, cancellationToken);
 
     public Task<StoreOutcome> RollbackAsync(CancellationToken cancellationToken = default) =>
         StateInterop.RunOutcomeAsync(_handle.Rollback, cancellationToken);

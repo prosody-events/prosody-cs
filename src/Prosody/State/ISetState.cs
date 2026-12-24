@@ -77,6 +77,9 @@ public interface ISetState : IAsyncEnumerable<string>
     /// <see cref="StoreOutcome.Applied"/> when buffered operations were written, or
     /// <see cref="StoreOutcome.NoOp"/> when nothing was buffered.
     /// </returns>
+    /// <exception cref="TransientStateException">
+    /// The call runs inside the body of <c>ProsodyContext.BatchAsync</c>. Commit after the body.
+    /// </exception>
     Task<StoreOutcome> CommitAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Discards buffered uncommitted operations back to the last committed floor.</summary>

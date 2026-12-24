@@ -69,7 +69,8 @@ public sealed partial class ClientOptions
     public TimeSpan? DeferFailureWindow { get; set; }
 
     /// <summary>
-    /// Maximum deferred store cache entries per Cassandra defer store.
+    /// Capacity of each of the two defer caches of a consumer: deferred messages and deferred timers.
+    /// All partitions share these caches. Raise the value for a consumer with many partitions.
     /// Default: 8192.
     /// </summary>
     /// <remarks>Environment variable: <c>PROSODY_DEFER_STORE_CACHE_SIZE</c></remarks>
@@ -85,6 +86,14 @@ public sealed partial class ClientOptions
     /// </summary>
     /// <remarks>Environment variable: <c>PROSODY_LOADER_CACHE_SIZE</c></remarks>
     public uint? LoaderCacheSize { get; set; }
+
+    /// <summary>
+    /// How long the shared Cassandra cache of the loader keeps a message. A reload of a deferred or stored
+    /// message reads this cache before Kafka. Use 1 minute to 20 years.
+    /// Default: 7 days.
+    /// </summary>
+    /// <remarks>Environment variable: <c>PROSODY_LOADER_CASSANDRA_TTL</c></remarks>
+    public TimeSpan? LoaderCassandraTtl { get; set; }
 
     /// <summary>
     /// Timeout for Kafka loader seek operations.
@@ -105,8 +114,9 @@ public sealed partial class ClientOptions
     // ========================================================================
 
     /// <summary>
-    /// Enable hot key protection.
-    /// Default: <c>true</c>.
+    /// Enable hot key protection. Detection defers a key that has a steady backlog, but runs process such
+    /// a key fastest. Turn it on only when a slow handler on one key must not hold the slots of its partition.
+    /// Default: <c>false</c>.
     /// </summary>
     public bool? MonopolizationEnabled { get; set; }
 

@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Prosody.Batches;
 using Prosody.Configuration;
 using Prosody.Errors;
 using Prosody.Infrastructure;
@@ -47,6 +48,10 @@ public sealed partial class ProsodyClient
     /// </summary>
     /// <typeparam name="TPayload">The message payload type.</typeparam>
     /// <param name="handler">The event handler to process messages and timers.</param>
+    /// <param name="batches">
+    /// The batch definitions that the handler uses, at most 8. A handler uses their objects with
+    /// <see cref="ProsodyContext.BatchAsync{T}"/>.
+    /// </param>
     /// <remarks>
     /// <para>
     /// The payload is deserialized once into <see cref="Message{T}.Payload"/> before the
@@ -63,32 +68,40 @@ public sealed partial class ProsodyClient
     /// overload for explicit, zero-reflection error classification.
     /// </para>
     /// </remarks>
-    /// <inheritdoc cref="SubscribeAsync{TPayload}(IProsodyHandler{TPayload}, IPermanentErrorClassifier)" path="/exception"/>
+    /// <inheritdoc cref="SubscribeAsync{TPayload}(IProsodyHandler{TPayload}, IPermanentErrorClassifier, BatchDefinition[])" path="/exception"/>
     [RequiresUnreferencedCode(
         "Reads PermanentErrorAttribute from handler methods via reflection. Use SubscribeAsync(handler, classifier) to avoid the reflection path."
     )]
     [RequiresDynamicCode(
         "GetInterfaceMap requires handler type methods to be preserved. Use SubscribeAsync(handler, classifier) to avoid this requirement."
     )]
-    public Task SubscribeAsync<TPayload>(IProsodyHandler<TPayload> handler) =>
-        SubscribeCoreAsync(new EventHandlerBridge<TPayload>(handler, JsonOptions, _stateDefinitions));
+    public Task SubscribeAsync<TPayload>(IProsodyHandler<TPayload> handler, params BatchDefinition[] batches) =>
+        SubscribeCoreAsync(new EventHandlerBridge<TPayload>(handler, JsonOptions, _stateDefinitions, batches));
 
     /// <summary>Subscribes with a handler that returns subsystem responses.</summary>
-    /// <inheritdoc cref="SubscribeAsync{TPayload}(IProsodyHandler{TPayload}, IPermanentErrorClassifier)" path="/exception"/>
+    /// <param name="handler">The handler that returns subsystem responses.</param>
+    /// <param name="batches">The batch definitions that the handler uses, at most 8.</param>
+    /// <inheritdoc cref="SubscribeAsync{TPayload}(IProsodyHandler{TPayload}, IPermanentErrorClassifier, BatchDefinition[])" path="/exception"/>
     [RequiresUnreferencedCode("Reads PermanentErrorAttribute from handler methods and resolves JSON metadata.")]
     [RequiresDynamicCode("Resolves handler methods and JSON metadata at run time.")]
-    public Task SubscribeAsync<TPayload, TResponse>(IProsodyRequestHandler<TPayload, TResponse> handler) =>
-        SubscribeCoreAsync(EventHandlerBridge<TPayload>.Responding(handler, JsonOptions, _stateDefinitions));
-
-    /// <summary>Subscribes with a response handler and an explicit error classifier.</summary>
-    /// <remarks>This overload does not inspect <see cref="PermanentErrorAttribute"/>.</remarks>
-    /// <inheritdoc cref="SubscribeAsync{TPayload}(IProsodyHandler{TPayload}, IPermanentErrorClassifier)" path="/exception"/>
     public Task SubscribeAsync<TPayload, TResponse>(
         IProsodyRequestHandler<TPayload, TResponse> handler,
-        IPermanentErrorClassifier classifier
+        params BatchDefinition[] batches
+    ) => SubscribeCoreAsync(EventHandlerBridge<TPayload>.Responding(handler, JsonOptions, _stateDefinitions, batches));
+
+    /// <summary>Subscribes with a response handler and an explicit error classifier.</summary>
+    /// <param name="handler">The handler that returns subsystem responses.</param>
+    /// <param name="classifier">Classifies exceptions thrown by <paramref name="handler"/>.</param>
+    /// <param name="batches">The batch definitions that the handler uses, at most 8.</param>
+    /// <remarks>This overload does not inspect <see cref="PermanentErrorAttribute"/>.</remarks>
+    /// <inheritdoc cref="SubscribeAsync{TPayload}(IProsodyHandler{TPayload}, IPermanentErrorClassifier, BatchDefinition[])" path="/exception"/>
+    public Task SubscribeAsync<TPayload, TResponse>(
+        IProsodyRequestHandler<TPayload, TResponse> handler,
+        IPermanentErrorClassifier classifier,
+        params BatchDefinition[] batches
     ) =>
         SubscribeCoreAsync(
-            EventHandlerBridge<TPayload>.Responding(handler, JsonOptions, _stateDefinitions, classifier)
+            EventHandlerBridge<TPayload>.Responding(handler, JsonOptions, _stateDefinitions, classifier, batches)
         );
 
     /// <summary>
@@ -101,19 +114,31 @@ public sealed partial class ProsodyClient
     /// Classifies exceptions thrown by <paramref name="handler"/> as permanent or transient.
     /// Bypasses the reflection-based <c>PermanentErrorAttribute</c> lookup entirely.
     /// </param>
+    /// <param name="batches">
+    /// The batch definitions that the handler uses, at most 8. A handler uses their objects with
+    /// <see cref="ProsodyContext.BatchAsync{T}"/>.
+    /// </param>
     /// <remarks>
     /// Use this overload when you want full control over error classification or want to avoid
     /// the reflection path entirely. Pair with a source-generated <c>JsonSerializerContext</c>
     /// (via <see cref="ClientOptions.ConfigureJsonOptions"/>) when building for a fully
     /// zero-reflection payload deserialization path as well.
     /// </remarks>
-    /// <exception cref="ArgumentNullException">The handler or classifier is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentNullException">The handler, classifier, or a batch is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">A batch definition is invalid or is registered twice.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A batch has a negative <see cref="BatchOptions.MaxWait"/>.</exception>
     /// <exception cref="InvalidOperationException">
     /// The client is already subscribed, is shut down, or has no consumer configuration.
     /// </exception>
     /// <exception cref="ProsodyException">The consumer failed to start.</exception>
-    public Task SubscribeAsync<TPayload>(IProsodyHandler<TPayload> handler, IPermanentErrorClassifier classifier) =>
-        SubscribeCoreAsync(new EventHandlerBridge<TPayload>(handler, JsonOptions, classifier, _stateDefinitions));
+    public Task SubscribeAsync<TPayload>(
+        IProsodyHandler<TPayload> handler,
+        IPermanentErrorClassifier classifier,
+        params BatchDefinition[] batches
+    ) =>
+        SubscribeCoreAsync(
+            new EventHandlerBridge<TPayload>(handler, JsonOptions, classifier, _stateDefinitions, batches)
+        );
 
     /// <summary>
     /// Stops the consumer. You can subscribe again later.
@@ -122,6 +147,9 @@ public sealed partial class ProsodyClient
     /// <exception cref="ProsodyException">The consumer failed to stop.</exception>
     public Task UnsubscribeAsync() => NativeErrors.RunAsync(_native.Unsubscribe);
 
-    private Task SubscribeCoreAsync(Native.EventHandler bridge) =>
-        NativeErrors.RunAsync(() => _native.Subscribe(bridge));
+    private Task SubscribeCoreAsync<TPayload>(EventHandlerBridge<TPayload> bridge)
+    {
+        var definitions = Array.ConvertAll(bridge.Batches, batch => batch.ToNative());
+        return NativeErrors.RunAsync(() => _native.Subscribe(bridge, definitions));
+    }
 }

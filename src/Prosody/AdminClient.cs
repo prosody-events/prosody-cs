@@ -15,11 +15,30 @@ public sealed class AdminClient : IDisposable
     /// Creates a new AdminClient with the specified bootstrap servers.
     /// </summary>
     /// <param name="bootstrapServers">Kafka bootstrap servers to connect to.</param>
-    /// <exception cref="ArgumentException"><paramref name="bootstrapServers"/> is not a valid server list.</exception>
-    /// <exception cref="ProsodyException">The admin client cannot start.</exception>
+    /// <inheritdoc cref="AdminClient(string[], TimeSpan?)" path="/exception"/>
     public AdminClient(params string[] bootstrapServers)
+        : this(bootstrapServers, kafkaConnectionsMaxIdle: null) { }
+
+    /// <summary>
+    /// Creates a new AdminClient that closes a broker connection after <paramref name="kafkaConnectionsMaxIdle"/>
+    /// without traffic.
+    /// </summary>
+    /// <param name="bootstrapServers">Kafka bootstrap servers to connect to.</param>
+    /// <param name="kafkaConnectionsMaxIdle">
+    /// The idle limit of a broker connection, from 62 seconds to about 24 days. <see langword="null"/> uses
+    /// <c>PROSODY_KAFKA_CONNECTIONS_MAX_IDLE</c>, and without it sets no limit.
+    /// See <see cref="Configuration.ClientOptions.KafkaConnectionsMaxIdle"/>.
+    /// </param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="bootstrapServers"/> is not a valid server list, or the idle limit is out of range.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="kafkaConnectionsMaxIdle"/> is negative.</exception>
+    /// <exception cref="InvalidOperationException"><c>PROSODY_KAFKA_CONNECTIONS_MAX_IDLE</c> does not parse.</exception>
+    /// <exception cref="ProsodyException">The admin client cannot start.</exception>
+    public AdminClient(string[] bootstrapServers, TimeSpan? kafkaConnectionsMaxIdle)
     {
-        _native = NativeErrors.Run(() => new Native.AdminClient(bootstrapServers));
+        var idle = Durations.ToNative(kafkaConnectionsMaxIdle);
+        _native = NativeErrors.Run(() => new Native.AdminClient(bootstrapServers, idle));
     }
 
     /// <summary>

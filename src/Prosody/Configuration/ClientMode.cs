@@ -9,7 +9,7 @@ namespace Prosody.Configuration;
 public enum ClientMode
 {
     /// <summary>
-    /// Retry failed messages indefinitely. Uses defer and monopolization
+    /// Retry failed messages indefinitely. Uses defer and optional monopolization
     /// detection. This is the default mode for production workloads.
     /// </summary>
     Pipeline = 0,

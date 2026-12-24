@@ -1,23 +1,24 @@
 //! Cooperative cancellation signaling for async operations.
 //!
 //! This module provides [`CancellationSignal`], a thread-safe mechanism for
-//! signaling cancellation from C# to Rust async operations. The pattern follows
-//! cooperative cancellation: the caller requests cancellation, and the async
-//! operation checks for that request at appropriate points.
+//! signaling cancellation between C# and Rust async operations. The pattern
+//! follows cooperative cancellation: one side requests cancellation, and the
+//! async operation checks for that request at appropriate points.
 
 use std::future::Future;
 use std::sync::Arc;
 
 use tokio::select;
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::error::FfiError;
 
 /// A thread-safe signal for cooperative cancellation of async operations.
 ///
-/// Created by C# code and passed to Rust async methods. The C# caller can
-/// invoke [`cancel`](Self::cancel) at any time to request cancellation.
-/// Rust code passes the signal to `cancellable` to stop its work.
+/// C# creates a signal for a Rust async method and can invoke
+/// [`cancel`](Self::cancel) at any time. Rust code passes the signal to
+/// `cancellable` to stop its work. Rust also creates a signal for each C#
+/// batch method, and C# awaits [`on_cancel`](Self::on_cancel).
 #[derive(uniffi::Object)]
 pub struct CancellationSignal {
     token: CancellationToken,
@@ -48,6 +49,22 @@ impl CancellationSignal {
     /// effect after the first call.
     pub fn cancel(&self) {
         self.token.cancel();
+    }
+
+    /// Completes when the signal fires.
+    pub async fn on_cancel(self: Arc<Self>) {
+        self.token.cancelled().await;
+    }
+}
+
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "UniFFI requires separate impl blocks for exported vs internal methods"
+)]
+impl CancellationSignal {
+    /// Returns a guard that fires the signal when it drops.
+    pub(crate) fn drop_guard(&self) -> DropGuard {
+        self.token.clone().drop_guard()
     }
 }
 

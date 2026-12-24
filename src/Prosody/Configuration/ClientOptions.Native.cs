@@ -32,6 +32,10 @@ public sealed partial class ClientOptions
     internal Native.ClientOptions ToNative() =>
         ToNativeBase() with
         {
+            KafkaRack = KafkaRack,
+            KafkaConnectionsMaxIdle = Durations.ToNative(KafkaConnectionsMaxIdle),
+            MaxRunLength = MaxRunLength,
+            LoaderCassandraTtl = Durations.ToNative(LoaderCassandraTtl),
             PartitionPrefetch = PartitionPrefetch,
             FetchMaxBytes = FetchMaxBytes,
             FetchWait = Durations.ToNative(FetchWait),

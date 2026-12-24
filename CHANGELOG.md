@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.9.0](https://github.com/prosody-events/prosody-cs/compare/v0.8.0...v0.9.0) (2026-12-17)
+
+
+### Features
+
+* **deps:** upgrade prosody to 0.10.0 ([#183](https://github.com/prosody-events/prosody-cs/issues/183)) ([ce658fc](https://github.com/prosody-events/prosody-cs/commit/ce658fc2f0cad77b01e7f98c19f4f1078829a608))
+
+## [0.8.0](https://github.com/prosody-events/prosody-cs/compare/v0.7.0...v0.8.0) (2026-11-17)
+
+
+### Features
+
+* **deps:** upgrade prosody to 0.9.0 ([#167](https://github.com/prosody-events/prosody-cs/issues/167)) ([8410309](https://github.com/prosody-events/prosody-cs/commit/841030959b48fd1004251d82edad062ddb2a3d3f))
+
 ## [0.7.0](https://github.com/prosody-events/prosody-cs/compare/v0.6.1...v0.7.0) (2026-11-13)
 
 
