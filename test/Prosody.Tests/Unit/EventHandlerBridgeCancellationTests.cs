@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Prosody.Configuration;
 using Prosody.Infrastructure;
 using Prosody.Messaging;
 using Prosody.Tests.TestHelpers;
@@ -15,6 +16,8 @@ namespace Prosody.Tests.Unit;
 public sealed class EventHandlerBridgeCancellationTests
 {
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan NativeTestTimeout = TimeSpan.FromSeconds(60);
+    private static readonly string[] EventTypes = ["message", "excise", "timer"];
 
     [Theory]
     [InlineData("message", false, false)]
@@ -65,6 +68,95 @@ public sealed class EventHandlerBridgeCancellationTests
             () => Assert.Equal(NativeResultCode.TransientError, result.Code),
             () => Assert.NotNull(result.ErrorMessage),
             () => Assert.Equal(EventHandlerBridge.JsonNull, result.Response)
+        );
+    }
+
+    [Fact]
+    public async Task CancelledNativeContextSkipsSynchronousHandlerWhenSignalIsPending()
+    {
+        var topic = TopicGenerator.GenerateTopicName();
+        var testToken = TestContext.Current.CancellationToken;
+        var handlerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probeResult = new TaskCompletionSource<(
+            bool NativeCancelled,
+            int CallbackCalls,
+            Native.HandlerResult[] Results
+        )>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var client = await ProsodyClient.CreateAsync(
+            new ClientOptions
+            {
+                Mock = true,
+                BootstrapServers = [TestDefaults.BootstrapServers],
+                GroupId = TopicGenerator.GenerateGroupId(),
+                SourceSystem = "native-cancellation-regression",
+                SubscribedTopics = [topic],
+                ShutdownTimeout = TimeSpan.FromMilliseconds(100),
+            }
+        );
+
+        await client.SubscribeAsync(
+            new LambdaHandler<JsonElement>(
+                onMessage: async (context, _, _) =>
+                {
+                    handlerStarted.TrySetResult();
+                    try
+                    {
+                        await context.OnCancelAsync().WaitAsync(NativeTestTimeout, testToken).ConfigureAwait(false);
+
+                        // Exercise the real native context while onCancel stays pending.
+                        var nativeCancelled = context.ShouldCancel;
+                        var callbackCalls = 0;
+                        var results = new Native.HandlerResult[EventTypes.Length];
+                        for (var i = 0; i < EventTypes.Length; i++)
+                        {
+                            results[i] = await HandleAsync(
+                                    EventTypes[i],
+                                    _ =>
+                                    {
+                                        Interlocked.Increment(ref callbackCalls);
+                                        return Task.CompletedTask;
+                                    },
+                                    NeverCancel,
+                                    allErrorsPermanent: true,
+                                    shouldCancel: () => context.ShouldCancel,
+                                    context: context
+                                )
+                                .WaitAsync(NativeTestTimeout, testToken)
+                                .ConfigureAwait(false);
+                        }
+
+                        probeResult.TrySetResult((nativeCancelled, callbackCalls, results));
+                    }
+                    catch (Exception ex)
+                    {
+                        probeResult.TrySetException(ex);
+                        throw;
+                    }
+                }
+            )
+        );
+
+        await client.SendAsync(topic, "key-1", "payload", testToken);
+        await handlerStarted.Task.WaitAsync(NativeTestTimeout, testToken);
+
+        await client.UnsubscribeAsync().WaitAsync(NativeTestTimeout, testToken);
+
+        var (nativeCancelled, callbackCalls, results) = await probeResult.Task.WaitAsync(NativeTestTimeout, testToken);
+
+        Assert.Multiple(
+            () => Assert.True(nativeCancelled),
+            () => Assert.Equal(0, callbackCalls),
+            () =>
+                Assert.All(
+                    results,
+                    result =>
+                    {
+                        Assert.Equal(NativeResultCode.TransientError, result.Code);
+                        Assert.NotNull(result.ErrorMessage);
+                        Assert.Equal(EventHandlerBridge.JsonNull, result.Response);
+                    }
+                )
         );
     }
 
@@ -356,7 +448,8 @@ public sealed class EventHandlerBridgeCancellationTests
         Func<CancellationToken, Task> body,
         Func<Task> onCancel,
         bool allErrorsPermanent = false,
-        Func<bool>? shouldCancel = null
+        Func<bool>? shouldCancel = null,
+        ProsodyContext? context = null
     )
     {
         var handler = new LambdaHandler<JsonElement>(
@@ -369,9 +462,9 @@ public sealed class EventHandlerBridgeCancellationTests
             : new EventHandlerBridge<JsonElement>(handler, TestJson.Options);
         return eventType switch
         {
-            "message" => HandleMessageAsync(bridge, onCancel: onCancel, shouldCancel: shouldCancel),
-            "excise" => HandleExciseAsync(bridge, onCancel, shouldCancel),
-            "timer" => HandleTimerAsync(bridge, onCancel, shouldCancel),
+            "message" => HandleMessageAsync(bridge, onCancel: onCancel, shouldCancel: shouldCancel, context: context),
+            "excise" => HandleExciseAsync(bridge, onCancel, shouldCancel, context),
+            "timer" => HandleTimerAsync(bridge, onCancel, shouldCancel, context),
             _ => throw new ArgumentOutOfRangeException(nameof(eventType)),
         };
     }

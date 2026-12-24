@@ -25,10 +25,11 @@ internal static class BridgeTestSupport
         EventHandlerBridge<T> bridge,
         byte[]? payload = null,
         Func<Task>? onCancel = null,
-        Func<bool>? shouldCancel = null
+        Func<bool>? shouldCancel = null,
+        ProsodyContext? context = null
     ) =>
         bridge.HandleMessageAsync(
-            AnyContext,
+            context ?? AnyContext,
             "test-topic",
             "test-key",
             partition: 1,
@@ -44,10 +45,11 @@ internal static class BridgeTestSupport
     public static Task<NativeResult> HandleExciseAsync<T>(
         EventHandlerBridge<T> bridge,
         Func<Task>? onCancel = null,
-        Func<bool>? shouldCancel = null
+        Func<bool>? shouldCancel = null,
+        ProsodyContext? context = null
     ) =>
         bridge.HandleExciseAsync(
-            AnyContext,
+            context ?? AnyContext,
             new ExciseMessage("test-topic", "test-key", 1, 2L, DateTimeOffset.UnixEpoch),
             onCancel ?? NeverCancel,
             EmptyCarrier,
@@ -58,8 +60,9 @@ internal static class BridgeTestSupport
     public static Task<NativeResult> HandleTimerAsync<T>(
         EventHandlerBridge<T> bridge,
         Func<Task>? onCancel = null,
-        Func<bool>? shouldCancel = null
-    ) => bridge.HandleTimerAsync(AnyContext, AnyTimer, onCancel ?? NeverCancel, EmptyCarrier, shouldCancel);
+        Func<bool>? shouldCancel = null,
+        ProsodyContext? context = null
+    ) => bridge.HandleTimerAsync(context ?? AnyContext, AnyTimer, onCancel ?? NeverCancel, EmptyCarrier, shouldCancel);
 }
 
 /// <summary>A typed payload for the bridge decoding tests.</summary>
