@@ -221,6 +221,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
             timestamp,
             bytes,
             context.OnCancel,
+            context.ShouldCancel(),
             carrier,
             message,
             sourceSystem,
@@ -244,22 +245,12 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
             message.SourceSystem(),
             message.IsResponseRequested()
         );
-        return EventHandlerBridge.InvokeHandlerAsync(
-            ct => _onExcise(new ProsodyContext(context, _jsonOptions, _stateDefinitions, Batches), record, ct),
-            _isExcisePermanent,
+        return HandleExciseAsync(
+            new ProsodyContext(context, _jsonOptions, _stateDefinitions, Batches),
+            record,
             context.OnCancel,
-            carrier,
-            activityName: EventHandlerBridge.OnExciseActivityName,
-            eventType: SentryConstants.TagValues.EventTypeExcise,
-            buildSentryContext: SentryIntegration.IsEnabled
-                ? () =>
-                    EventHandlerBridge.BuildMessageSentryContext(
-                        record.Topic,
-                        record.Key,
-                        record.Partition,
-                        record.Offset
-                    )
-                : null
+            context.ShouldCancel(),
+            carrier
         );
     }
 
@@ -269,6 +260,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
             new ProsodyContext(context, _jsonOptions, _stateDefinitions, Batches),
             new ProsodyTimer(timer),
             context.OnCancel,
+            context.ShouldCancel(),
             carrier
         );
 
@@ -286,6 +278,7 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
         DateTimeOffset timestamp,
         byte[] payload,
         Func<Task> onCancel,
+        bool shouldCancel,
         Dictionary<string, string> carrier,
         Native.Message? nativeMessage = null,
         string? sourceSystem = null,
@@ -310,11 +303,41 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
             },
             _isMessagePermanent,
             onCancel,
+            shouldCancel,
             carrier,
             activityName: EventHandlerBridge.OnMessageActivityName,
             eventType: SentryConstants.TagValues.EventTypeMessage,
             buildSentryContext: SentryIntegration.IsEnabled
                 ? () => EventHandlerBridge.BuildMessageSentryContext(topic, key, partition, offset)
+                : null
+        );
+
+    /// <summary>
+    /// Handles an excise record without access to native objects.
+    /// </summary>
+    internal Task<NativeResult> HandleExciseAsync(
+        ProsodyContext prosodyContext,
+        ExciseMessage record,
+        Func<Task> onCancel,
+        bool shouldCancel,
+        Dictionary<string, string> carrier
+    ) =>
+        EventHandlerBridge.InvokeHandlerAsync(
+            ct => _onExcise(prosodyContext, record, ct),
+            _isExcisePermanent,
+            onCancel,
+            shouldCancel,
+            carrier,
+            activityName: EventHandlerBridge.OnExciseActivityName,
+            eventType: SentryConstants.TagValues.EventTypeExcise,
+            buildSentryContext: SentryIntegration.IsEnabled
+                ? () =>
+                    EventHandlerBridge.BuildMessageSentryContext(
+                        record.Topic,
+                        record.Key,
+                        record.Partition,
+                        record.Offset
+                    )
                 : null
         );
 
@@ -325,12 +348,14 @@ internal sealed class EventHandlerBridge<TPayload> : NativeHandler
         ProsodyContext prosodyContext,
         ProsodyTimer wrappedTimer,
         Func<Task> onCancel,
+        bool shouldCancel,
         Dictionary<string, string> carrier
     ) =>
         EventHandlerBridge.InvokeHandlerAsync(
             ct => _onTimer(prosodyContext, wrappedTimer, ct),
             _isTimerPermanent,
             onCancel,
+            shouldCancel,
             carrier,
             activityName: EventHandlerBridge.OnTimerActivityName,
             eventType: SentryConstants.TagValues.EventTypeTimer,

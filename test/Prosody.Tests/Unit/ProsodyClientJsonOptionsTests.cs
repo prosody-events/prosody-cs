@@ -199,6 +199,7 @@ public sealed class ProsodyClientJsonOptionsTests : IAsyncLifetime
             default,
             jsonBytes,
             TestDefaults.NeverCancel,
+            shouldCancel: false,
             TestDefaults.EmptyCarrier
         );
 

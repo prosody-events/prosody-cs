@@ -24,10 +24,12 @@ internal static class BridgeTestSupport
     public static Task<NativeResult> HandleMessageAsync<T>(
         EventHandlerBridge<T> bridge,
         byte[]? payload = null,
-        Func<Task>? onCancel = null
+        Func<Task>? onCancel = null,
+        bool shouldCancel = false,
+        ProsodyContext? context = null
     ) =>
         bridge.HandleMessageAsync(
-            AnyContext,
+            context ?? AnyContext,
             "test-topic",
             "test-key",
             partition: 1,
@@ -35,12 +37,32 @@ internal static class BridgeTestSupport
             DateTimeOffset.UnixEpoch,
             payload ?? AnyJson,
             onCancel ?? NeverCancel,
+            shouldCancel,
+            EmptyCarrier
+        );
+
+    /// <summary>Handles one excise record from <c>test-topic</c> with key <c>test-key</c>.</summary>
+    public static Task<NativeResult> HandleExciseAsync<T>(
+        EventHandlerBridge<T> bridge,
+        Func<Task>? onCancel = null,
+        bool shouldCancel = false,
+        ProsodyContext? context = null
+    ) =>
+        bridge.HandleExciseAsync(
+            context ?? AnyContext,
+            new ExciseMessage("test-topic", "test-key", 1, 2L, DateTimeOffset.UnixEpoch),
+            onCancel ?? NeverCancel,
+            shouldCancel,
             EmptyCarrier
         );
 
     /// <summary>Handles one fire of <see cref="AnyTimer"/>.</summary>
-    public static Task<NativeResult> HandleTimerAsync<T>(EventHandlerBridge<T> bridge, Func<Task>? onCancel = null) =>
-        bridge.HandleTimerAsync(AnyContext, AnyTimer, onCancel ?? NeverCancel, EmptyCarrier);
+    public static Task<NativeResult> HandleTimerAsync<T>(
+        EventHandlerBridge<T> bridge,
+        Func<Task>? onCancel = null,
+        bool shouldCancel = false,
+        ProsodyContext? context = null
+    ) => bridge.HandleTimerAsync(context ?? AnyContext, AnyTimer, onCancel ?? NeverCancel, shouldCancel, EmptyCarrier);
 }
 
 /// <summary>A typed payload for the bridge decoding tests.</summary>

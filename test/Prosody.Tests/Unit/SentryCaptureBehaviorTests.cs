@@ -38,6 +38,7 @@ public sealed class SentryCaptureBehaviorTests : IDisposable
             _ => throw new InvalidOperationException("transient"),
             isPermanentError: ex => ex is IPermanentError,
             NeverCancel,
+            shouldCancel: false,
             EmptyCarrier,
             activityName: "test",
             buildSentryContext: () => throw new InvalidOperationException("sentry context failed")
@@ -53,6 +54,7 @@ public sealed class SentryCaptureBehaviorTests : IDisposable
             _ => throw new PermanentException("permanent"),
             isPermanentError: ex => ex is IPermanentError,
             NeverCancel,
+            shouldCancel: false,
             EmptyCarrier,
             activityName: "test",
             buildSentryContext: () => throw new InvalidOperationException("sentry context failed")
@@ -70,6 +72,7 @@ public sealed class SentryCaptureBehaviorTests : IDisposable
             _ => throw new InvalidOperationException("error"),
             isPermanentError: ex => ex is IPermanentError,
             NeverCancel,
+            shouldCancel: false,
             EmptyCarrier,
             activityName: "test",
             buildSentryContext: () =>
@@ -91,6 +94,7 @@ public sealed class SentryCaptureBehaviorTests : IDisposable
             _ => Task.FromResult(EventHandlerBridge.JsonNull),
             isPermanentError: ex => ex is IPermanentError,
             NeverCancel,
+            shouldCancel: false,
             EmptyCarrier,
             activityName: "test",
             buildSentryContext: () =>
@@ -112,6 +116,7 @@ public sealed class SentryCaptureBehaviorTests : IDisposable
             _ => throw new OperationCanceledException("shutdown"),
             isPermanentError: ex => ex is IPermanentError,
             NeverCancel,
+            shouldCancel: false,
             EmptyCarrier,
             activityName: "test",
             buildSentryContext: () =>
@@ -136,6 +141,7 @@ public sealed class SentryCaptureBehaviorTests : IDisposable
             _ => throw new InvalidOperationException("error"),
             isPermanentError: ex => ex is IPermanentError,
             NeverCancel,
+            shouldCancel: false,
             EmptyCarrier,
             activityName: "test",
             buildSentryContext: () => throw new InvalidOperationException("sentry context failed")

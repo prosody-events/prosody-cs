@@ -14,6 +14,10 @@ namespace Prosody.Messaging;
 /// requests cancellation (e.g., during shutdown, rebalance, or timeout).
 /// </para>
 /// <para>
+/// If a delivery is already cancelled before the handler starts, Prosody can skip the handler call
+/// and report the delivery as a transient error.
+/// </para>
+/// <para>
 /// Prosody deserializes the payload once, using the client's configured JSON options, before invoking
 /// <see cref="OnMessageAsync"/>. For topics with dynamic or mixed schemas, use
 /// <c>TPayload = <see cref="System.Text.Json.JsonElement"/></c>.
