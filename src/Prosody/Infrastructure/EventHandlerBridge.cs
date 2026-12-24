@@ -98,11 +98,11 @@ internal static class EventHandlerBridge
         Func<CancellationToken, Task<byte[]>> handler,
         Func<Exception, bool> isPermanentError,
         Func<Task> onCancel,
+        bool shouldCancel,
         Dictionary<string, string> carrier,
         string activityName,
         string eventType = "handler",
-        Func<Dictionary<string, string>?>? buildSentryContext = null,
-        Func<bool>? shouldCancel = null
+        Func<Dictionary<string, string>?>? buildSentryContext = null
     )
     {
         PropagationContext propagation = TracePropagation.Extract(carrier);
@@ -124,7 +124,7 @@ internal static class EventHandlerBridge
         try
         {
             // The native cancellation flag can precede completion of OnCancel().
-            if (IsCancellationRequested(shouldCancel, cts.Token))
+            if (shouldCancel || cts.IsCancellationRequested)
             {
                 return new NativeResult(
                     NativeResultCode.TransientError,
@@ -164,10 +164,6 @@ internal static class EventHandlerBridge
             await cancelMonitor.ConfigureAwait(false);
         }
     }
-
-    /// <summary>Checks native cancellation before the managed token.</summary>
-    internal static bool IsCancellationRequested(Func<bool>? shouldCancel, CancellationToken cancellationToken) =>
-        shouldCancel?.Invoke() == true || cancellationToken.IsCancellationRequested;
 
     /// <summary>
     /// Captures an exception to Sentry with event context, swallowing any failure so

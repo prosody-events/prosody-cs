@@ -1,7 +1,13 @@
 namespace Prosody.Messaging;
 
 /// <summary>Handles events and returns a JSON response for requests.</summary>
-/// <remarks>Implement all three methods before you subscribe.</remarks>
+/// <remarks>
+/// <para>Implement all three methods before you subscribe.</para>
+/// <para>
+/// If a delivery is already cancelled before the handler starts, Prosody can skip the handler call
+/// and report the delivery as a transient error.
+/// </para>
+/// </remarks>
 public interface IProsodyRequestHandler<TPayload, TResponse>
 {
     /// <summary>Handles one message and returns its response.</summary>

@@ -58,7 +58,7 @@ public sealed class EventHandlerBridgeCancellationTests
                     return cancelTcs.Task;
                 },
                 allErrorsPermanent,
-                shouldCancel: () => nativeSignalPending
+                shouldCancel: nativeSignalPending
             )
             .WaitAsync(TestTimeout, TestContext.Current.CancellationToken);
 
@@ -119,7 +119,7 @@ public sealed class EventHandlerBridgeCancellationTests
                                     },
                                     NeverCancel,
                                     allErrorsPermanent: true,
-                                    shouldCancel: () => context.ShouldCancel,
+                                    shouldCancel: context.ShouldCancel,
                                     context: context
                                 )
                                 .WaitAsync(NativeTestTimeout, testToken)
@@ -178,8 +178,7 @@ public sealed class EventHandlerBridgeCancellationTests
                     handlerCalled = true;
                     return throws ? throw new InvalidOperationException("handler failure") : Task.CompletedTask;
                 },
-                NeverCancel,
-                shouldCancel: static () => false
+                NeverCancel
             )
             .WaitAsync(TestTimeout, TestContext.Current.CancellationToken);
 
@@ -187,23 +186,6 @@ public sealed class EventHandlerBridgeCancellationTests
             () => Assert.True(handlerCalled),
             () => Assert.Equal(throws ? NativeResultCode.TransientError : NativeResultCode.Success, result.Code)
         );
-    }
-
-    [Fact]
-    public void CancellationDuringNativeCheckIsObserved()
-    {
-        using var cts = new CancellationTokenSource();
-
-        var cancelled = EventHandlerBridge.IsCancellationRequested(
-            () =>
-            {
-                cts.Cancel();
-                return false;
-            },
-            cts.Token
-        );
-
-        Assert.True(cancelled);
     }
 
     [Fact]
@@ -234,6 +216,7 @@ public sealed class EventHandlerBridgeCancellationTests
             },
             _ => false,
             () => cancelTcs.Task,
+            shouldCancel: false,
             EmptyCarrier,
             EventHandlerBridge.OnMessageActivityName
         );
@@ -448,7 +431,7 @@ public sealed class EventHandlerBridgeCancellationTests
         Func<CancellationToken, Task> body,
         Func<Task> onCancel,
         bool allErrorsPermanent = false,
-        Func<bool>? shouldCancel = null,
+        bool shouldCancel = false,
         ProsodyContext? context = null
     )
     {
