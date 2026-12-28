@@ -162,7 +162,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Setup mold
-        uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1
+        uses: rui314/setup-mold@994fdadcbca47d3bda98b229de2e82f050bd4bdf # v1
         with:
           make-default: false
 
@@ -234,7 +234,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Setup mold
-        uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1
+        uses: rui314/setup-mold@994fdadcbca47d3bda98b229de2e82f050bd4bdf # v1
         with:
           make-default: false
 
@@ -296,7 +296,7 @@ jobs:
           components: rustfmt
 
       - name: Setup mold
-        uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1
+        uses: rui314/setup-mold@994fdadcbca47d3bda98b229de2e82f050bd4bdf # v1
         with:
           make-default: false
 
@@ -344,7 +344,7 @@ jobs:
           echo "RUST_NIGHTLY=$nightly" >> "$GITHUB_ENV"
 
       - name: Setup mold
-        uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1
+        uses: rui314/setup-mold@994fdadcbca47d3bda98b229de2e82f050bd4bdf # v1
         with:
           make-default: false
 
@@ -381,7 +381,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Setup mold
-        uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1
+        uses: rui314/setup-mold@994fdadcbca47d3bda98b229de2e82f050bd4bdf # v1
         with:
           make-default: false
 
@@ -416,7 +416,7 @@ jobs:
           components: clippy
 
       - name: Setup mold
-        uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1
+        uses: rui314/setup-mold@994fdadcbca47d3bda98b229de2e82f050bd4bdf # v1
         with:
           make-default: false
 
