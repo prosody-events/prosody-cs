@@ -66,9 +66,9 @@ DOTNET_NATIVE_RELEASE := $(DOTNET_NATIVE_BASE)/release
 # C# generated bindings output
 BINDINGS_DIR := src/Prosody/Generated
 
-# uniffi-bindgen-cs configuration
-BINDGEN_REPO := https://github.com/NordSecurity/uniffi-bindgen-cs.git
-BINDGEN_TAG := v0.12.1+v0.32.2
+# Fork of NordSecurity/uniffi-bindgen-cs: it fixes a leak of the handler calls that Rust drops before .NET starts them
+BINDGEN_REPO := https://github.com/prosody-events/uniffi-bindgen-cs.git
+BINDGEN_TAG := v0.12.1+v0.32.2-prosody.2
 
 # ==============================================================================
 # Help
