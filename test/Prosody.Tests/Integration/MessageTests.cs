@@ -219,6 +219,52 @@ public sealed class MessageTests(IntegrationTestFixture fixture) : IntegrationTe
         Assert.All(received, m => Assert.Equal(ctx.Topic, m.Topic));
     }
 
+    /// <summary>A shutdown does not commit an unfinished message, so the next client of the group handles it.</summary>
+    [Fact(Timeout = 60_000)]
+    public async Task RedeliversTheUnfinishedMessageToTheNextClient()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var ctx = await CreateTestContextAsync(options =>
+            options.ShutdownTimeout = TimeSpan.FromSeconds(2)
+        );
+        var started = new MessageChannel<int>();
+        await ctx.Client.SubscribeAsync(
+            new TestProsodyHandler<TestPayload>(
+                onMessage: async (_, message, ct) =>
+                {
+                    started.Send(message.Payload!.Sequence);
+                    if (message.Payload.Sequence == 2)
+                    {
+                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    }
+                }
+            )
+        );
+        for (var sequence = 1; sequence <= 3; sequence++)
+        {
+            await ctx.Client.SendAsync(ctx.Topic, "key", new TestPayload { Sequence = sequence }, cancellationToken);
+        }
+        Assert.Equal([1, 2], await started.ReceiveAsync(2, IntegrationTestFixture.DefaultTimeout, cancellationToken));
+        await ctx.Client.UnsubscribeAsync();
+
+        var redelivered = new MessageChannel<int>();
+        await using var next = await ctx.CreateSiblingClientAsync();
+        await next.SubscribeAsync(
+            new TestProsodyHandler<TestPayload>(
+                onMessage: (_, message, _) =>
+                {
+                    redelivered.Send(message.Payload!.Sequence);
+                    return Task.CompletedTask;
+                }
+            )
+        );
+
+        Assert.Equal(
+            [2, 3],
+            await redelivered.ReceiveAsync(2, IntegrationTestFixture.DefaultTimeout, cancellationToken)
+        );
+    }
+
     [Fact(Timeout = 60_000)]
     public async Task SupportsCancellationTokenInHandler()
     {
