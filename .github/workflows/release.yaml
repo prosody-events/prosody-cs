@@ -206,8 +206,8 @@ jobs:
         uses: baptiste0928/cargo-install@v3
         with:
           crate: uniffi-bindgen-cs
-          git: https://github.com/NordSecurity/uniffi-bindgen-cs.git
-          tag: v0.12.1+v0.32.2
+          git: https://github.com/prosody-events/uniffi-bindgen-cs.git
+          tag: v0.12.1+v0.32.2-prosody.2
 
       - name: Install CSharpier globally (for uniffi-bindgen-cs auto-formatting)
         run: dotnet tool install -g csharpier
