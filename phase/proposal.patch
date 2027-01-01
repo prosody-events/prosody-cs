@@ -1,0 +1,10 @@
+--- a/src/Prosody/Infrastructure/EventHandlerBridge.cs
++++ b/src/Prosody/Infrastructure/EventHandlerBridge.cs
+@@ -122,6 +122,7 @@
+
+         try
+         {
++            cts.Token.ThrowIfCancellationRequested();
+             byte[] response = await handler(cts.Token).ConfigureAwait(false);
+             return new NativeResult(NativeResultCode.Success, ErrorMessage: null, response);
+         }
