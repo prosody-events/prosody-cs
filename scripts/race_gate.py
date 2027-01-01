@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import subprocess
 import sys
@@ -66,10 +67,17 @@ def known_xunit(record):
                 ):
                     return False
             top = side["frames"][0]
-            if Path(top["module"]).name != "xunit.v3.core.dll" or top["framework"]:
+            if (
+                Path(top["module"]).name != "xunit.v3.core.dll"
+                or not Path(top["module"]).is_absolute()
+                or top["framework"]
+                or top["token"] <= 0
+                or top["offset"] <= 0
+            ):
                 return False
         return (
             sides[0]["thread"] != sides[1]["thread"]
+            and sides[0]["frames"][0]["module"] == sides[1]["frames"][0]["module"]
             and {(side["frames"][0]["name"], side["write"]) for side in sides} == ACCESS
         )
     except (KeyError, TypeError, IndexError, ValueError):
@@ -87,34 +95,25 @@ def invalid_constant(value):
     raise ValueError(f"Invalid JSON constant: {value}")
 
 
-def passed_mtp_summary(log):
-    # The reporter can write the status in parts. Rill can print a report
-    # between the header and the status.
-    headers = list(re.finditer(r"(?m)Test run summary:[ \t]*([^\r\n]*)$", log))
-    if len(headers) != 1:
-        return False
-    status = headers[0][1].strip()
-    if status == "==================":
-        lines = log[headers[0].end():].splitlines()
-        if lines[:2] != ["", "WARNING: DATA RACE"]:
-            return False
-        try:
-            status = lines[lines.index("==================", 2) + 1].strip()
-        except (ValueError, IndexError):
-            return False
-    if not re.fullmatch(r"Passed! - \S.*\.dll \([^()\r\n]+\)", status):
-        return False
-    # A successful count is not sufficient when the runner reports a failure.
-    statuses = re.findall(
-        r"(?m)(?:^|Test run summary:[ \t]*)[ \t]*(Passed|Failed|Aborted|Canceled|Cancelled|Error)!",
-        log,
-    )
-    return (
-        statuses == ["Passed"]
-        and not re.search(r"(?i)\b(?:Failed|Aborted|Canceled|Cancelled|Error)!", log)
-        and not re.search(
+def mtp_failure(log):
+    return bool(
+        re.search(r"(?i)\b(?:Failed|Aborted|Canceled|Cancelled|Error)!", log)
+        or re.search(
             r"(?mi)^[ \t]*failed[ \t]+(?:Prosody\.Tests\.|[^\r\n]+\(\d[^\r\n]*\)[ \t]*$)", log
         )
+    )
+
+
+def passed_mtp_summary(stdout, expected_assembly):
+    headers = re.findall(r"(?m)^Test run summary:[ \t]*([^\r\n]*)$", stdout)
+    if len(headers) != 1 or stdout.count("Test run summary:") != 1:
+        return False
+    status = re.fullmatch(r"Passed! - (\S.*\.dll) \(net10\.0\|x64\)", headers[0].strip())
+    return (
+        status is not None
+        and Path(status[1]).name == expected_assembly
+        and not mtp_failure(stdout)
+        and len(re.findall(r"(?m)(?:^|Test run summary:[ \t]*)[ \t]*Passed!", stdout)) == 1
     )
 
 
@@ -146,17 +145,24 @@ def detector_records(log):
     return instrumented, diagnostics, errors
 
 
-def check(raw, log, code, minimum, assemblies=ASSEMBLIES):
+def check(raw, stdout, stderr, code, minimum, assemblies=ASSEMBLIES, expected_assembly="Prosody.Tests.dll"):
     """Reject incomplete evidence, even if the test process exits with code zero."""
-    log = ANSI.sub("", log)
+    stdout = ANSI.sub("", stdout)
+    stderr = ANSI.sub("", stderr)
     errors = []
     records = []
+    seen = set()
     for number, line in enumerate(raw.splitlines(), 1):
         if not line.strip():
             errors.append(f"Empty report at line {number}")
             continue
         try:
-            records.append(json.loads(line, object_pairs_hook=unique_fields, parse_constant=invalid_constant))
+            record = json.loads(line, object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+            key = json.dumps(record, sort_keys=True, separators=(",", ":"))
+            if key in seen:
+                errors.append("Duplicate raw report")
+            seen.add(key)
+            records.append(record)
         except ValueError:
             errors.append(f"Invalid report at line {number}")
     if raw and not raw.endswith("\n"):
@@ -168,20 +174,24 @@ def check(raw, log, code, minimum, assemblies=ASSEMBLIES):
     if code not in (0, 66) or (code == 66) != bool(records):
         errors.append(f"Unexpected exit code or missing report: {code}")
 
-    printed = re.findall(r"(?m)^Found (\d+) data races?\.$", log)
-    warnings = len(re.findall(r"(?m)^WARNING: DATA RACE$", log))
+    printed = re.findall(r"(?m)^Found (\d+) data races?\.$", stderr)
+    warnings = len(re.findall(r"(?m)^WARNING: DATA RACE$", stderr))
     if records:
         if len(printed) != 1 or not 0 < int(printed[0]) <= len(records) or warnings != int(printed[0]):
             errors.append("Raw reports do not match the detector output")
     elif printed or warnings:
         errors.append("Missing raw race reports")
 
-    if not passed_mtp_summary(log):
+    if (
+        not passed_mtp_summary(stdout, expected_assembly)
+        or mtp_failure(stderr)
+        or "Test run summary:" in stderr
+    ):
         errors.append("Missing, ambiguous or unsuccessful MTP summary")
 
     counts = {}
     for label in ("total", "failed", "succeeded", "skipped"):
-        matches = re.findall(rf"(?mi)^\s*{label}:\s*(\d+)\s*$", log)
+        matches = re.findall(rf"(?mi)^\s*{label}:\s*(\d+)\s*$", stdout)
         if len(matches) == 1:
             counts[label] = int(matches[0])
     if len(counts) != 4:
@@ -194,7 +204,12 @@ def check(raw, log, code, minimum, assemblies=ASSEMBLIES):
     ):
         errors.append("Insufficient or unsuccessful tests")
 
-    instrumented, diagnostics, detector_errors = detector_records(log)
+    # A report in the wrong stream cannot establish detector coverage.
+    if any(detector_records(stdout)) or re.search(
+        r"(?mi)^(?:WARNING: DATA RACE|WARNING: POSSIBLE DEADLOCK|DEADLOCK:|Found \d+ .*races?\.|Found \d+ .*deadlocks?\.)", stdout
+    ):
+        errors.append("Detector output appeared on stdout")
+    instrumented, diagnostics, detector_errors = detector_records(stderr)
     errors.extend(detector_errors)
     for name, _, _, _, skipped, failed in instrumented:
         if int(skipped) or int(failed):
@@ -214,9 +229,12 @@ def check(raw, log, code, minimum, assemblies=ASSEMBLIES):
         ))
         if summary["races"] != len(records) or not summary["stacks"] or summary["stacksLost"]:
             errors.append("Detector summary does not match complete raw reports")
-    if "race: something may be missed" in log or "race: the detector never started" in log:
+    if any(
+        "race: something may be missed" in stream or "race: the detector never started" in stream
+        for stream in (stdout, stderr)
+    ):
         errors.append("Detector reported incomplete coverage")
-    if re.search(r"(?mi)^(?:WARNING: POSSIBLE DEADLOCK|DEADLOCK:|Found \d+ .*deadlocks?\.)", log):
+    if re.search(r"(?mi)^(?:WARNING: POSSIBLE DEADLOCK|DEADLOCK:|Found \d+ .*deadlocks?\.)", stderr):
         errors.append("Detector reported a deadlock")
 
     return {
@@ -235,8 +253,8 @@ def match_test_counts(first, second):
 
 
 def run(rill, output):
-    if sys.platform != "linux":
-        raise ValueError("This gate requires Linux")
+    if sys.platform != "linux" or platform.machine() not in ("x86_64", "amd64"):
+        raise ValueError("This gate requires Linux x64")
     revision = subprocess.check_output(["git", "-C", str(rill), "rev-parse", "HEAD"], text=True).strip()
     if revision != RILL_COMMIT:
         raise ValueError(f"Use Rill at {RILL_COMMIT}")
@@ -252,14 +270,18 @@ def run(rill, output):
             raise ValueError(f"Build the required file first: {path}")
 
     # Use local test services. Do not use application connection settings.
-    env = {key: value for key, value in os.environ.items() if not key.startswith("RACE_")}
+    env = {
+        key: value for key, value in os.environ.items()
+        if not key.startswith("RACE_") and key.upper() != "TESTINGPLATFORM_EXITCODE_IGNORE"
+    }
     env.update(
         DOTNET_ROLL_FORWARD="LatestPatch",
-        PROSODY_BOOTSTRAP_SERVERS="localhost:9094",
-        PROSODY_CASSANDRA_NODES="localhost:9042",
+        TESTINGPLATFORM_UI_LANGUAGE="en-US",
+        PROSODY_BOOTSTRAP_SERVERS="127.0.0.1:9094",
+        PROSODY_CASSANDRA_NODES="127.0.0.1:9042",
         PROSODY_CASSANDRA_KEYSPACE="prosody_race_test",
     )
-    # Reject stale artifacts. Each launch emits its own raw report and log.
+    # Reject stale artifacts. Keep the raw report and both output streams.
     output.mkdir(parents=True, exist_ok=False)
     all_passed = True
     for name, minimum in TEST_CLASSES.items():
@@ -267,16 +289,17 @@ def run(rill, output):
         for mode, flags in (("normal", []), ("delay", ["--delay=100"])):
             stem = output / f"{name}-{mode}"
             report = stem.with_suffix(".jsonl")
-            log = stem.with_suffix(".log")
+            stdout = stem.with_suffix(".stdout.log")
+            stderr = stem.with_suffix(".stderr.log")
             command = [
                 "timeout", "--kill-after=10s", "300s", "dotnet", str(cli),
                 "--verbose", "--stop-on-deadlock", "--json", str(report), *flags,
                 str(tests), "--output", "Detailed", "--filter-class", f"Prosody.Tests.Unit.{name}",
             ]
-            with log.open("w") as capture:
-                result = subprocess.run(command, cwd=root, env=env, stdout=capture, stderr=subprocess.STDOUT)
+            with stdout.open("w") as out, stderr.open("w") as err:
+                result = subprocess.run(command, cwd=root, env=env, stdout=out, stderr=err)
             try:
-                verdict = check(report.read_text(), log.read_text(), result.returncode, minimum)
+                verdict = check(report.read_text(), stdout.read_text(), stderr.read_text(), result.returncode, minimum)
             except (OSError, UnicodeError) as error:
                 verdict = {"passed": False, "exitCode": result.returncode, "errors": [str(error)]}
             if mode == "normal":

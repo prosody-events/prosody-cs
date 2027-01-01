@@ -14,12 +14,12 @@ Do not use a production broker or database.
 Run these commands from the Prosody checkout:
 
 ```sh
-git clone https://github.com/davidfowl/rill.git ../rill
-git -C ../rill checkout --detach eb9d61cda7b869bdaf16712bb355449a71f20f60
-(cd ../rill && bash tools/race/build.sh)
-make build-ci
 (
   set -eu
+  git clone https://github.com/davidfowl/rill.git ../rill
+  git -C ../rill checkout --detach eb9d61cda7b869bdaf16712bb355449a71f20f60
+  (cd ../rill && bash tools/race/build.sh)
+  make build-ci
   race_project="prosody-race-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
   printf 'Race Compose project: %s\n' "$race_project"
   race_compose() {
@@ -33,7 +33,7 @@ make build-ci
 ```
 
 Use a new output directory for each run.
-The command uses the local Kafka and Cassandra endpoints and the `prosody_race_test` keyspace.
+The command uses the IPv4 loopback Kafka and Cassandra endpoints and the `prosody_race_test` keyspace.
 The test uses a new Compose project and project-specific volumes.
 The published ports bind to 127.0.0.1 only. The ports must be free before the test starts.
 The command removes only its own project and volumes when it exits.
@@ -56,13 +56,16 @@ python3 -B -m unittest discover -s scripts -p test_race_gate.py -v
 The gate runs three test classes in separate processes, with and without Rill's delay option.
 Each run has a timeout and a minimum test count.
 The normal and delay runs must report the same test counts.
-Each test run must report an explicit successful MTP summary.
-The output includes the raw JSON lines, the test log, and the gate result for each run.
+Each test run must report a successful MTP summary for `Prosody.Tests.dll` on `net10.0|x64`.
+The test process uses English output and does not inherit the MTP exit code ignore setting.
+The output includes the raw JSON lines, separate stdout and stderr logs, and the gate result.
+The gate reads test results from stdout and detector diagnostics from stderr.
 
 xUnit 4.0.4 has a reproducible runner report for the field
 `Xunit.Internal.MessageBus.disposed`.
 The gate admits only writes from `Dispose` paired with reads from `ReporterWorker`
-in `xunit.v3.core.dll`.
+in the same `xunit.v3.core.dll` module.
+Duplicate raw reports fail the gate.
 The gate does not use Rill's suppression option.
 A different report, deadlock, missed event, lost stack, or incomplete test fails the gate.
 
@@ -73,6 +76,8 @@ It does not prove the Rust library is safe.
 
 Run the **Managed race detection** workflow manually to retain the reports from a Linux x64 runner.
 This workflow does not run on a schedule or on a pull request.
+Unit tests check the separate output streams with a fake child process.
+The split-output mode still needs a live test with the pinned detector.
 The gate does not yet have validation on ARM64.
 
 GitHub can register the new manual workflow only after it is on the default branch.
