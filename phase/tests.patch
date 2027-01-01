@@ -1,0 +1,93 @@
+diff --git a/test/Prosody.Tests/Integration/IntegrationTestBase.cs b/test/Prosody.Tests/Integration/IntegrationTestBase.cs
+index d6f9bc8..7fcdd60 100644
+--- a/test/Prosody.Tests/Integration/IntegrationTestBase.cs
++++ b/test/Prosody.Tests/Integration/IntegrationTestBase.cs
+@@ -2,7 +2,6 @@ using Prosody.Configuration;
+ using Prosody.Messaging;
+ using Prosody.Tests.TestHelpers;
+
+-[assembly: AssemblyFixture(typeof(IntegrationTestFixture))]
+
+ namespace Prosody.Tests.Integration;
+
+diff --git a/test/Prosody.Tests/Unit/DisposalTests.cs b/test/Prosody.Tests/Unit/DisposalTests.cs
+index 5190229..7478ebf 100644
+--- a/test/Prosody.Tests/Unit/DisposalTests.cs
++++ b/test/Prosody.Tests/Unit/DisposalTests.cs
+@@ -105,4 +105,23 @@ public sealed class DisposalTests
+     }
+
+     private static void DisposeSynchronously(ServiceProvider value) => value.Dispose();
++
++    [Fact]
++    public async Task TrialConcurrentShutdown()
++    {
++        var client = await ProsodyClient.CreateAsync(MockOptions);
++        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
++        async Task CloseAsync(bool dispose)
++        {
++            await gate.Task.ConfigureAwait(false);
++            if (dispose)
++                await client.DisposeAsync();
++            else
++                await client.ShutdownAsync();
++        }
++        var tasks = new[] { CloseAsync(true), CloseAsync(false), CloseAsync(true), CloseAsync(false) };
++        gate.SetResult();
++        await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
++        Assert.Same(client.ShutdownAsync(), client.ShutdownAsync());
++    }
+ }
+diff --git a/test/Prosody.Tests/Unit/EventHandlerBridgeCancellationTests.cs b/test/Prosody.Tests/Unit/EventHandlerBridgeCancellationTests.cs
+index 71648d0..518e689 100644
+--- a/test/Prosody.Tests/Unit/EventHandlerBridgeCancellationTests.cs
++++ b/test/Prosody.Tests/Unit/EventHandlerBridgeCancellationTests.cs
+@@ -211,4 +211,18 @@ public sealed class EventHandlerBridgeCancellationTests
+         var bridge = new EventHandlerBridge<JsonElement>(handler, TestJson.Options);
+         return timer ? HandleTimerAsync(bridge, onCancel) : HandleMessageAsync(bridge, onCancel: onCancel);
+     }
++
++    [Theory]
++    [InlineData(false)]
++    [InlineData(true)]
++    public async Task TrialAlreadyCancelled(bool timer)
++    {
++        var calls = 0;
++        var result = await HandleAsync(timer, _ =>
++        {
++            Interlocked.Increment(ref calls);
++            return Task.CompletedTask;
++        }, () => Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
++        Assert.Multiple(() => Assert.Equal(0, calls), () => Assert.Equal(NativeResultCode.TransientError, result.Code));
++    }
+ }
+diff --git a/test/Prosody.Tests/Unit/ProsodyClientSendTests.cs b/test/Prosody.Tests/Unit/ProsodyClientSendTests.cs
+index f56171c..e76963e 100644
+--- a/test/Prosody.Tests/Unit/ProsodyClientSendTests.cs
++++ b/test/Prosody.Tests/Unit/ProsodyClientSendTests.cs
+@@ -67,6 +67,19 @@ public sealed class ProsodyClientSendTests : IAsyncLifetime
+
+     public ValueTask DisposeAsync() => _client.DisposeAsync();
+
++    [Fact]
++    public async Task TrialConcurrentSend()
++    {
++        var ct = TestContext.Current.CancellationToken;
++        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
++        var sends = Enumerable.Range(0, 16).Select(async i =>
++        {
++            await gate.Task.ConfigureAwait(false);
++            await _client.SendAsync("topic", $"key-{i}", new { id = i }, ct);
++        }).ToArray();
++        gate.SetResult();
++        await Task.WhenAll(sends).WaitAsync(TimeSpan.FromSeconds(15), ct);
++    }
+     [Fact]
+     public async Task SendAsyncThrowsWhenTopicIsNull()
+     {
+@@ -296,4 +309,5 @@ public sealed class SendOptionsTests
+                 )
+         );
+     }
++
+ }
