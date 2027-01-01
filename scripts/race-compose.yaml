@@ -1,0 +1,10 @@
+# Replace the base port mappings. Do not publish test services to the network.
+services:
+  kafka:
+    ports: !override
+      - "127.0.0.1:9094:9094"
+    environment:
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://127.0.0.1:9094
+  cassandra:
+    ports: !override
+      - "127.0.0.1:9042:9042"
