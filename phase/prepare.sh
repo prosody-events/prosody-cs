@@ -16,5 +16,7 @@ git -C throw apply ../phase/proposal.patch
 (cd rill && bash tools/race/build.sh)
 dotnet build phase/control
 dotnet build phase/Solo
-cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs.git --rev 7b1aaae16388a8d1e739114a632f357e1926296e --debug -j1
+cargo install --locked uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs.git --rev 7b1aaae16388a8d1e739114a632f357e1926296e --debug -j1
 (cd prosody-cs && make build)
+git -C prosody-cs diff --exit-code -- Cargo.lock
+
