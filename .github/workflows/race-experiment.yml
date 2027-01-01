@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           exec > >(tee phase/build.log) 2>&1
-          { uname -a; nproc; free -m; df -h .; cat /sys/fs/cgroup/{cpu,memory}.max || true; dotnet --list-runtimes; dotnet --info; } | tee phase/environment.log
+          { uname -a; nproc; free -m; df -h .; cat /proc/self/cgroup; grep -E 'Cpus_allowed_list|Mems_allowed_list' /proc/self/status; for f in /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max /sys/fs/cgroup/{cpu,cpu,cpuacct}/cpu.cfs_quota_us /sys/fs/cgroup/cpu/cpu.cfs_period_us /sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us /sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us /sys/fs/cgroup/memory/memory.limit_in_bytes; do if test -f "$f"; then printf '%s: ' "$f"; cat "$f"; fi; done; dotnet --list-runtimes; dotnet --info; } | tee phase/environment.log
           test "$(uname -m)" = aarch64
           dotnet --info | grep -E 'RID: +linux-arm64'
           rustup toolchain install 1.101.0 --profile minimal
@@ -64,6 +64,7 @@ jobs:
           python3 phase/run.py controls
           python3 phase/verify.py race safe dead
           python3 phase/run.py solo source guard live plain oldclass newclass throwclass
+          python3 phase/diagnose.py | tee phase/diagnostic.log
           python3 phase/verify.py | tee phase/results.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

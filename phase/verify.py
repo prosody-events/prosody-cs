@@ -26,6 +26,7 @@ for w in workloads:
    if len(matches)!=1:continue
    row=matches[0];group.append(row)
    log=Path(name+'.log').read_text(errors='replace')
+   log=re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]','',log)
    rc=row['exit'];records=[]
    if mode:
     try:records=list(map(json.loads,open(name+'.json')))
