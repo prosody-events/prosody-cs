@@ -36,7 +36,8 @@ def raw(*records):
 def log(races=1):
     return (
         "\n".join(f"race: {name}: 18 methods, 154 accesses, 10 atomics, 0 skipped, 0 failed" for name in ASSEMBLIES)
-        + "\ntotal: 5\nfailed: 0\nsucceeded: 5\nskipped: 0\n"
+        + "\nTest run summary: Passed! - /tests/Prosody.Tests.dll (net10.0|x64)\n"
+        + "total: 5\nfailed: 0\nsucceeded: 5\nskipped: 0\n"
         + f"race: {races} races, 1 hidden in the framework, 1 GCs, 513 words evicted, 14 stacks (0 lost)\n"
         + ("WARNING: DATA RACE\n" * races + f"Found {races} data race" + ("s" if races != 1 else "") + ".\n" if races else "")
     )
@@ -62,6 +63,35 @@ class RaceGateTests(unittest.TestCase):
 
     def test_ansi_test_counts(self):
         self.assert_pass(raw(report()), log().replace("total: 5", "\x1b[32mtotal: 5\x1b[0m"))
+
+    def test_mtp_summary_must_report_success(self):
+        for output in (
+            log().replace("Passed!", "Failed!"),
+            log().replace("Passed!", "Cancelled!"),
+            log().replace("Passed!", "Unknown!"),
+            log().replace("Test run summary:", "Missing summary:"),
+            log() + "Test run summary: Failed! - /tests/Prosody.Tests.dll (net10.0|x64)\n",
+            log() + "Failed! - /tests/Prosody.Tests.dll (net10.0|x64)\n",
+            log() + "failed Prosody.Tests.SomeTest (1ms)\n",
+        ):
+            self.assert_fail(raw(report()), output)
+
+    def test_application_warning_is_not_a_failed_mtp_test(self):
+        output = "failed to initialize OpenTelemetry OTLP exporter\n" + log()
+        self.assert_pass(raw(report()), output)
+
+    def test_mtp_summary_can_be_interleaved_with_rill(self):
+        output = log().replace("WARNING: DATA RACE\n", "")
+        output = output.replace(
+            "Test run summary: Passed!",
+            "Test run summary: ==================\n"
+            "WARNING: DATA RACE\n"
+            "Write of Xunit.Internal.MessageBus.disposed by thread 1:\n"
+            "==================\n"
+            "Passed!",
+        )
+        self.assert_pass(raw(report()), output)
+        self.assert_fail(raw(report()), output.replace("Passed!", "Failed!"))
 
     def test_other_reports_fail_even_with_known_pair(self):
         for field, value in (
@@ -136,6 +166,14 @@ class RaceGateTests(unittest.TestCase):
         ):
             self.assert_fail(raw(report()), output)
 
+    def test_prefixed_instrumentation_records(self):
+        record = "race: Other: 5 methods, 5 accesses, 0 atomics, 0 skipped, 0 failed\n"
+        self.assert_pass(raw(report()), log() + "Test progress: " + record)
+        self.assert_fail(raw(report()), log() + "Test progress: " + record.replace("0 skipped", "1 skipped"))
+        self.assert_fail(raw(report()), log() + "Test progress: " + record.replace("0 failed", "1 failed"))
+        self.assert_fail(raw(report()), log() + "Test progress: " + record.replace("5 methods", "invalid methods"))
+        self.assert_fail(raw(report()), log() + "Test progress: " + record.rstrip() + " race: Other: 5 methods, 5 accesses, 0 atomics, 1 skipped, 0 failed\n")
+
     def test_summary_and_missing_events_fail(self):
         for output in (
             log().replace("1 races", "2 races"),
@@ -146,6 +184,8 @@ class RaceGateTests(unittest.TestCase):
             log() + "WARNING: POSSIBLE DEADLOCK: lock order\n",
             log().replace("Found 1 data race.\n", ""),
             log().replace("WARNING: DATA RACE\n", ""),
+            log() + "Test progress: race: invalid races, incomplete summary\n",
+            log() + "Test progress: race: 1 races, 0 hidden in the framework, 0 GCs, 0 words evicted, 14 stacks (0 lost)\n",
         ):
             self.assert_fail(raw(report()), output)
 

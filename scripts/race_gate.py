@@ -24,8 +24,8 @@ TEST_CLASSES = {
 ASSEMBLIES = ("Prosody", "Prosody.Tests", "xunit.v3.core")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 DIAGNOSTICS = (
-    r"(?m)^race: (\d+) races, (\d+) hidden in the framework, (\d+) GCs, "
-    r"(\d+) words evicted, (\d+) stacks \((\d+) lost\)$"
+    r"(\d+) races, (\d+) hidden in the framework, (\d+) GCs, "
+    r"(\d+) words evicted, (\d+) stacks \((\d+) lost\)"
 )
 
 
@@ -87,6 +87,64 @@ def invalid_constant(value):
     raise ValueError(f"Invalid JSON constant: {value}")
 
 
+def passed_mtp_summary(log):
+    # The reporter can write the status in parts. Rill can print a report
+    # between the header and the status.
+    headers = list(re.finditer(r"(?m)Test run summary:[ \t]*([^\r\n]*)$", log))
+    if len(headers) != 1:
+        return False
+    status = headers[0][1].strip()
+    if status == "==================":
+        lines = log[headers[0].end():].splitlines()
+        if lines[:2] != ["", "WARNING: DATA RACE"]:
+            return False
+        try:
+            status = lines[lines.index("==================", 2) + 1].strip()
+        except (ValueError, IndexError):
+            return False
+    if not re.fullmatch(r"Passed! - \S.*\.dll \([^()\r\n]+\)", status):
+        return False
+    # A successful count is not sufficient when the runner reports a failure.
+    statuses = re.findall(
+        r"(?m)(?:^|Test run summary:[ \t]*)[ \t]*(Passed|Failed|Aborted|Canceled|Cancelled|Error)!",
+        log,
+    )
+    return (
+        statuses == ["Passed"]
+        and not re.search(r"(?i)\b(?:Failed|Aborted|Canceled|Cancelled|Error)!", log)
+        and not re.search(
+            r"(?mi)^[ \t]*failed[ \t]+(?:Prosody\.Tests\.|[^\r\n]+\(\d[^\r\n]*\)[ \t]*$)", log
+        )
+    )
+
+
+def detector_records(log):
+    """Read Rill records even if test progress precedes the record."""
+    instrumented = []
+    diagnostics = []
+    errors = []
+    for line in log.splitlines():
+        for record in re.split(r"race:[ \t]+", line)[1:]:
+            record = record.strip()
+            if re.match(r"\S+[ \t]+races?\b", record) or re.search(
+                r"hidden in the framework|words evicted|stacks \(", record
+            ):
+                summary = re.fullmatch(DIAGNOSTICS, record)
+                if not summary:
+                    errors.append("Invalid detector summary")
+                else:
+                    diagnostics.append(summary.groups())
+            elif re.search(r"\b(?:methods|accesses|atomics|skipped|failed)\b", record):
+                module = re.fullmatch(
+                    r"([^:]+): (\d+) methods, (\d+) accesses, (\d+) atomics, (\d+) skipped, (\d+) failed",
+                    record,
+                )
+                if not module:
+                    errors.append("Invalid instrumentation record")
+                else:
+                    instrumented.append(module.groups())
+    return instrumented, diagnostics, errors
+
 
 def check(raw, log, code, minimum, assemblies=ASSEMBLIES):
     """Reject incomplete evidence, even if the test process exits with code zero."""
@@ -118,6 +176,9 @@ def check(raw, log, code, minimum, assemblies=ASSEMBLIES):
     elif printed or warnings:
         errors.append("Missing raw race reports")
 
+    if not passed_mtp_summary(log):
+        errors.append("Missing, ambiguous or unsuccessful MTP summary")
+
     counts = {}
     for label in ("total", "failed", "succeeded", "skipped"):
         matches = re.findall(rf"(?mi)^\s*{label}:\s*(\d+)\s*$", log)
@@ -133,11 +194,9 @@ def check(raw, log, code, minimum, assemblies=ASSEMBLIES):
     ):
         errors.append("Insufficient or unsuccessful tests")
 
-    instrumented = re.findall(
-        r"(?m)^race: (.+): (\d+) methods, (\d+) accesses, (\d+) atomics, (\d+) skipped, (\d+) failed$",
-        log,
-    )
-    for name, methods, accesses, atomics, skipped, failed in instrumented:
+    instrumented, diagnostics, detector_errors = detector_records(log)
+    errors.extend(detector_errors)
+    for name, _, _, _, skipped, failed in instrumented:
         if int(skipped) or int(failed):
             errors.append(f"Incomplete instrumentation: {name}")
     for assembly in assemblies:
@@ -145,7 +204,6 @@ def check(raw, log, code, minimum, assemblies=ASSEMBLIES):
         if len(results) != 1 or not int(results[0][1]) or not int(results[0][2]):
             errors.append(f"Missing, ambiguous or zero instrumentation: {assembly}")
 
-    diagnostics = re.findall(DIAGNOSTICS, log)
     summary = {}
     if len(diagnostics) != 1:
         errors.append("Missing or ambiguous detector summary")
@@ -156,7 +214,7 @@ def check(raw, log, code, minimum, assemblies=ASSEMBLIES):
         ))
         if summary["races"] != len(records) or not summary["stacks"] or summary["stacksLost"]:
             errors.append("Detector summary does not match complete raw reports")
-    if "race: something may be missed:" in log or "race: the detector never started" in log:
+    if "race: something may be missed" in log or "race: the detector never started" in log:
         errors.append("Detector reported incomplete coverage")
     if re.search(r"(?mi)^(?:WARNING: POSSIBLE DEADLOCK|DEADLOCK:|Found \d+ .*deadlocks?\.)", log):
         errors.append("Detector reported a deadlock")

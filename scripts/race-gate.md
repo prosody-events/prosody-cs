@@ -6,6 +6,7 @@ It does not replace the normal tests or run on each pull request.
 ## Run locally
 
 Use Linux x64 with the .NET 11 SDK, the .NET 10 runtime, and clang.
+Use a local Docker Engine 28.0 or later and Docker Compose 2.24.4 or later.
 Install the Prosody build dependencies as for `make build-ci`.
 Start disposable Kafka and Cassandra containers on the local machine.
 Do not use a production broker or database.
@@ -17,13 +18,32 @@ git clone https://github.com/davidfowl/rill.git ../rill
 git -C ../rill checkout --detach eb9d61cda7b869bdaf16712bb355449a71f20f60
 (cd ../rill && bash tools/race/build.sh)
 make build-ci
-docker compose up -d --wait --wait-timeout 300 kafka cassandra
-python3 -B scripts/race_gate.py --rill ../rill --output TestResults/race
+(
+  set -eu
+  race_project="prosody-race-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+  printf 'Race Compose project: %s\n' "$race_project"
+  race_compose() {
+    docker compose --project-name "$race_project" \
+      --file docker-compose.yaml --file scripts/race-compose.yaml "$@"
+  }
+  trap 'race_compose down --volumes' EXIT
+  race_compose up -d --wait --wait-timeout 300 kafka cassandra
+  python3 -B scripts/race_gate.py --rill ../rill --output TestResults/race
+)
 ```
 
 Use a new output directory for each run.
 The command uses the local Kafka and Cassandra endpoints and the `prosody_race_test` keyspace.
-Stop the disposable containers when the test completes.
+The test uses a new Compose project and project-specific volumes.
+The published ports bind to 127.0.0.1 only. The ports must be free before the test starts.
+The command removes only its own project and volumes when it exits.
+If the process is forcibly stopped, use the printed project name for cleanup:
+
+```sh
+race_project='<printed-project-name>'
+docker compose --project-name "$race_project" \
+  --file docker-compose.yaml --file scripts/race-compose.yaml down --volumes
+```
 
 Run the report gate tests separately:
 
@@ -36,6 +56,7 @@ python3 -B -m unittest discover -s scripts -p test_race_gate.py -v
 The gate runs three test classes in separate processes, with and without Rill's delay option.
 Each run has a timeout and a minimum test count.
 The normal and delay runs must report the same test counts.
+Each test run must report an explicit successful MTP summary.
 The output includes the raw JSON lines, the test log, and the gate result for each run.
 
 xUnit 4.0.4 has a reproducible runner report for the field
@@ -46,6 +67,7 @@ The gate does not use Rill's suppression option.
 A different report, deadlock, missed event, lost stack, or incomplete test fails the gate.
 
 Review the raw reports and the detector counts even if the gate passes.
+The gate rejects incomplete evidence. A canceled job can also prevent artifact upload.
 Rill can miss races across garbage collections, when it evicts words, and in framework code.
 It does not prove the Rust library is safe.
 

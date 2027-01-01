@@ -18,6 +18,8 @@ jobs:
   race:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      RACE_COMPOSE_PROJECT: prosody-race-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -63,7 +65,10 @@ jobs:
 
       # The test assembly initializes its shared fixture even for unit tests.
       - name: Start local test services
-        run: docker compose up -d --wait --wait-timeout 300 kafka cassandra
+        run: |
+          docker compose --project-name "$RACE_COMPOSE_PROJECT" \
+            --file docker-compose.yaml --file scripts/race-compose.yaml \
+            up -d --wait --wait-timeout 300 kafka cassandra
 
       - name: Run focused tests under the detector
         run: |
@@ -82,4 +87,6 @@ jobs:
 
       - name: Stop local test services
         if: always()
-        run: docker compose down --volumes
+        run: |
+          docker compose --project-name "$RACE_COMPOSE_PROJECT" \
+            --file docker-compose.yaml --file scripts/race-compose.yaml down --volumes
