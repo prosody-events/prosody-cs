@@ -1,0 +1,16 @@
+diff --git a/src/Prosody/Infrastructure/EventHandlerBridge.cs b/src/Prosody/Infrastructure/EventHandlerBridge.cs
+index b9895de..00d138a 100644
+--- a/src/Prosody/Infrastructure/EventHandlerBridge.cs
++++ b/src/Prosody/Infrastructure/EventHandlerBridge.cs
+@@ -122,6 +122,11 @@ internal static class EventHandlerBridge
+
+         try
+         {
++            if (cts.IsCancellationRequested)
++            {
++                return new NativeResult(NativeResultCode.TransientError, "Cancelled before handler invocation.", JsonNull);
++            }
++
+             byte[] response = await handler(cts.Token).ConfigureAwait(false);
+             return new NativeResult(NativeResultCode.Success, ErrorMessage: null, response);
+         }
