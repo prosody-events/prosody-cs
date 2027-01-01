@@ -1,0 +1,79 @@
+name: Prosody race trial ARM64
+on:
+  push:
+    branches: [experiment/rill-arm64]
+permissions:
+  contents: read
+jobs:
+  trial:
+    if: github.repository == 'prosody-events/prosody-cs' && github.ref == 'refs/heads/experiment/rill-arm64'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: phase
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c90b919a99d2d8730bda4a52df10bb1a71c64048
+          path: prosody-cs
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: davidfowl/rill
+          ref: eb9d61cda7b869bdaf16712bb355449a71f20f60
+          path: rill
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.100
+      - name: Native prerequisites and pinned builds
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee phase/build.log) 2>&1
+          { uname -a; nproc; free -m; df -h .; cat /sys/fs/cgroup/{cpu,memory}.max || true; dotnet --list-runtimes; dotnet --info; } | tee phase/environment.log
+          test "$(uname -m)" = aarch64
+          dotnet --info | grep -E 'RID: +linux-arm64'
+          rustup toolchain install 1.101.0 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.101.0
+          rustc -Vv | grep 'host: aarch64-unknown-linux-gnu'
+          sudo apt-get update -qq
+          sudo apt-get install -y clang cmake libcurl4-openssl-dev libssl-dev pkg-config
+          curl -fsSL https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-aarch_64.zip -o "$RUNNER_TEMP/protoc.zip"
+          sha256sum "$RUNNER_TEMP/protoc.zip"
+          unzip -qo "$RUNNER_TEMP/protoc.zip" 'bin/*' 'include/*' -d "$RUNNER_TEMP/protoc"
+          export PATH="$RUNNER_TEMP/protoc/bin:$PATH"
+          protoc --version
+          bash phase/prepare.sh
+          bash phase/variants.sh
+          for f in rill/tools/race/bin/librace.so prosody-cs/target/debug/libprosody_ffi.so prosody-cs/test/Prosody.Tests/bin/Debug/net10.0/Prosody.Tests; do
+            readelf -h "$f" | grep 'Machine:.*AArch64'
+          done
+      - name: Calibrate and run balanced matrices
+        shell: bash
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          source phase/buildenv
+          python3 phase/run.py controls
+          python3 phase/verify.py race safe dead
+          python3 phase/run.py solo source guard live plain oldclass newclass throwclass
+          python3 phase/verify.py | tee phase/results.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: race-arm64-${{ github.run_id }}
+          retention-days: 7
+          path: |
+            phase/*.log
+            phase/*.json
+            phase/*.ndjson
+            phase/*.py
+            phase/*.patch
+            phase/*.sh
